@@ -1,0 +1,60 @@
+<div id="app">
+<div class="tabs" role="tablist">
+  <button role="tab" aria-selected="true" data-tab="form">Form</button>
+  <button role="tab" aria-selected="false" data-tab="raw">Raw profile.md</button>
+</div>
+<div class="banner small" id="warns" hidden></div>
+
+<div data-panel="form">
+  <section class="card">
+    <h3>Issue settings</h3>
+    <div class="opts">
+      <label class="f">Papers per issue <input type="number" data-c="papers_per_issue" min="1" max="15"><span class="hint">5–8 recommended</span></label>
+      <label class="f">Depth <select data-c="depth"><option>skim</option><option>medium</option><option>deep</option></select><span class="hint">how much of each paper Claude reads</span></label>
+      <label class="f">Lookback days <input type="number" data-c="lookback_days" min="1" max="14"><span class="hint">widens if you skip days</span></label>
+      <label class="f">Candidates reviewed <input type="number" data-c="max_candidates_for_review" min="10" max="200"><span class="hint">abstracts Claude reads to rank</span></label>
+      <label class="f">HF upvote threshold <input type="number" data-c="hf_min_upvotes" min="0"><span class="hint">above this always considered</span></label>
+      <label class="f">Server port <input type="number" data-c="server_port" min="1024" max="65535"><span class="hint">takes effect on restart</span></label>
+    </div>
+    <label class="f">arXiv categories <input data-c="arxiv_categories" placeholder="cs.LG, cs.RO"><span class="hint">comma-separated</span></label>
+  </section>
+
+  <section class="card">
+    <h3>Interests</h3>
+    <p class="small muted" style="margin-top:0">Weight sets how much a match counts. Keywords drive the first-pass filter (matched in titles and abstracts); notes tell Claude what you care about within the topic.</p>
+    <div id="topics"></div>
+    <button class="btn small" id="add-topic">+ Add topic</button>
+  </section>
+
+  <section class="card">
+    <h3>Exclude and watchlist</h3>
+    <label class="f">Exclude keywords <textarea data-l="exclude"></textarea><span class="hint">comma-separated; a title match pushes a paper down</span></label>
+    <div class="opts" style="grid-template-columns:1fr 1fr">
+      <label class="f">Authors to watch <textarea data-l="authors"></textarea></label>
+      <label class="f">Labs to watch <textarea data-l="labs"></textarea></label>
+    </div>
+  </section>
+
+  <section class="card">
+    <h3>What "significant" means to you</h3>
+    <label class="f"><span class="hint">One point per line</span><textarea id="significance" style="min-height:8rem"></textarea></label>
+  </section>
+
+  <section class="card">
+    <h3>Learned preferences</h3>
+    <p class="small muted" style="margin-top:0">Claude keeps this section up to date from your ratings and comments. You can edit or delete lines; Claude will respect your edits.</p>
+    <label class="f"><textarea id="learned" style="min-height:8rem;font-family:var(--mono);font-size:.82rem"></textarea></label>
+  </section>
+</div>
+
+<div data-panel="raw" hidden>
+  <p class="small muted">The whole file. Saving checks that the settings block still parses. Every save keeps the previous version in <code>data/profile-history/</code>.</p>
+  <textarea class="raw" id="raw" spellcheck="false"></textarea>
+</div>
+
+<div class="savebar">
+  <button class="btn primary" id="save">Save profile</button>
+  <button class="btn" id="revert">Discard changes</button>
+  <span class="msg small" id="msg"></span>
+</div>
+</div>

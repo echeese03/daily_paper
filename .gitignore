@@ -1,0 +1,10 @@
+# Your own profile and everything generated from it stay on your machine.
+# profile.md is created by /daily-paper-setup (or by copying profile.example.md).
+profile.md
+archive/
+site/
+data/
+
+__pycache__/
+*.tmp
+.claude/settings.local.json

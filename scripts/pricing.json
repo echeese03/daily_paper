@@ -1,0 +1,10 @@
+{
+  "_note": "USD per million tokens, Anthropic list prices (checked 2026-12-15). Used to turn token counts into an API-equivalent cost. On a Claude subscription you don't pay these; they show relative cost. Haiku 5.5 cache rates assume the standard multipliers (write 1.25x for 5 min, 2x for 1 h; read 0.1x), which matched Claude Code's own cost figure in a test run.",
+  "models": {
+    "claude-opus-5-5":   {"input": 4.0,  "cache_write_5m": 5.0,   "cache_write_1h": 8.0,  "cache_read": 0.20, "output": 20.0},
+    "claude-sonnet-5-5": {"input": 2.0,  "cache_write_5m": 2.5,   "cache_write_1h": 4.0,  "cache_read": 0.10, "output": 10.0},
+    "claude-haiku-5-5":  {"input": 0.10, "cache_write_5m": 0.125, "cache_write_1h": 0.20, "cache_read": 0.01, "output": 0.50},
+    "claude-fable-5-2":  {"input": 8.0,  "cache_write_5m": 10.0,  "cache_write_1h": 16.0, "cache_read": 0.20, "output": 40.0}
+  },
+  "family_fallback": {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5", "fable": "claude-fable-5-2"}
+}

@@ -1,0 +1,51 @@
+<div id="app">
+<section class="card" id="launch">
+  <h3>Run the skill</h3>
+  <p class="muted small" style="margin:0">Runs <code>/daily-paper</code> in Claude Code on this computer, using your Claude account. Only the skill's own tools are pre-approved (Python scripts in this folder, reading and editing files here, web fetch and search). One run at a time.</p>
+  <div class="opts">
+    <label class="f">Papers <input type="number" id="o-papers" min="1" max="15"><span class="hint">blank = profile</span></label>
+    <label class="f">Depth <select id="o-depth"><option value="">profile</option><option>skim</option><option>medium</option><option>deep</option></select></label>
+    <label class="f">Model <select id="o-model"></select></label>
+    <label class="f">Effort <select id="o-effort"></select><span class="hint">blank = Claude Code default</span></label>
+  </div>
+  <div class="actions">
+    <button class="btn primary" id="go-full">Make today's issue</button>
+    <button class="btn" id="go-respond">Answer my feedback only</button>
+    <span class="msg small" id="launch-msg"></span>
+  </div>
+</section>
+
+<section class="card" id="current" hidden>
+  <div class="runhead">
+    <h3 style="margin:0"><span id="cur-title">Run</span> <span class="pill" id="cur-status"></span></h3>
+    <div class="actions"><span class="small muted" id="cur-phase"></span><span class="small muted" id="cur-elapsed"></span>
+      <button class="btn danger small" id="cur-stop">Stop</button></div>
+  </div>
+  <div class="small muted" id="cur-meta"></div>
+  <div class="log" id="cur-log" aria-live="polite"></div>
+  <div class="problem" id="cur-problem" hidden></div>
+  <div class="summary" id="cur-summary" hidden></div>
+  <form class="reply-box" id="cur-reply" hidden>
+    <label class="f">Reply to Claude
+      <span class="hint">Continues this run's session, so Claude sees everything it did so far. Use it to explain what went wrong, or to tell it how to carry on.</span>
+      <textarea id="reply-text" rows="3" placeholder="e.g. fetch.py is just slow today. Run it once with a 10-minute timeout, wait for it to finish, then carry on with the issue."></textarea></label>
+    <div class="actions">
+      <button class="btn primary" type="submit" id="reply-send">Send to Claude</button>
+      <button class="btn" type="button" id="retry">Start over</button>
+      <span class="msg small" id="reply-msg"></span>
+    </div>
+  </form>
+  <div class="actions small" id="cur-links" style="margin-top:.6rem"></div>
+</section>
+
+<section class="card inbox">
+  <h3>Waiting for Claude <span class="muted small" id="inbox-count"></span></h3>
+  <div id="inbox"><p class="muted small">Loading…</p></div>
+</section>
+
+<section class="card">
+  <h3>Recent runs from this page</h3>
+  <div class="scroll"><table class="t" id="runs"><thead><tr><th>Started</th><th>Run</th><th>Model</th><th>Status</th><th class="n">Time</th><th class="n">Cost*</th></tr></thead><tbody></tbody></table></div>
+  <p class="small muted" style="margin:.6rem 0 0">* API-equivalent at list prices; see <a href="usage.html">Usage</a> for every run, including ones started in the terminal.</p>
+</section>
+</div>

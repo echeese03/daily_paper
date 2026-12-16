@@ -1,0 +1,162 @@
+---
+name: daily-paper
+description: Compile "The Daily Paper", a personal digest of significant new research papers (arXiv, plus Hugging Face Daily Papers for ML) ranked against the user's profile.md, with summaries, key results, real figures, and why each paper matters. Also answers the user's ratings, comments and questions left on past issues and learns from them. Use when the user runs /daily-paper, asks for today's papers or the daily paper, or asks Claude to respond to or process their paper feedback.
+argument-hint: "[respond] [--papers N] [--depth skim|medium|deep] [--date YYYY-MM-DD]"
+allowed-tools: Bash(python scripts/*), Bash(python3 scripts/*), Read, Write, Edit, Glob, Grep, WebFetch, WebSearch
+---
+
+# The Daily Paper
+
+Run everything from the project root (the folder containing `profile.md`). The scripts only use the Python standard library (Python 3.10 or newer).
+
+**`python` or `python3`.** Commands below are written `python scripts/...`. On macOS and many Linux systems only `python3` exists: if the first command fails with "command not found" (or runs Python 2), use `python3 scripts/...` for every command for the rest of the run. Both forms are pre-approved.
+
+If `profile.md` doesn't exist, or still contains the `<!-- TEMPLATE:` comment, stop and tell the user to run `/daily-paper-setup` first.
+
+Arguments: `$ARGUMENTS`
+- `respond` (or `feedback`): **respond-only mode**. Do steps 1–2 only and stop. Do not fetch or write an issue.
+- `--papers N`, `--depth skim|medium|deep`, `--date YYYY-MM-DD`: override `profile.md` for this run.
+- Nothing: the full run, steps 1–7.
+
+**Usage marks.** Each step begins with a `python scripts/usage.py mark …` command. The command does nothing by itself: it only shows up in Claude Code's log of this session, and `usage.py report` splits the log at these marks to show what each step and each paper cost. Run every mark exactly as written, as its own command or chained with `&&` before that step's first command. Never skip one, or the step's cost is counted in the step before it.
+
+Temporary files you write (responses, paper entries, the note) go in `data/tmp/`. Use only `python scripts/…` commands in Bash: runs started from the web page allow nothing else (no `rm`, `cat`, `ls`; use Read, Glob and Grep instead).
+
+If the user gives feedback in chat ("#3 was great", "fewer theory papers"), record it first with
+`python scripts/feedback.py add --issue <issue key> [--paper <id>] [--rating N] --text "<their words>"`,
+then handle it like any other feedback.
+
+## 1. Read the feedback
+
+```
+python scripts/usage.py mark start --mode full      (respond-only mode: --mode respond)
+python scripts/feedback.py pending
+```
+This imports any ratings typed into `archive/*/daily-paper.md` and lists every open item: comments, questions and ratings that have no response yet. Each item shows the issue, the paper, the user's text, and the path to the paper's full text.
+
+## 2. Respond to it and learn from it (always, before anything else)
+
+Every open item gets a response. Unanswered items must never be carried into a new issue.
+
+If there are open items, start with `python scripts/usage.py mark feedback`. If a question needs you to read a paper, run `python scripts/usage.py mark feedback --item <feedback id>` first, so the cost of that answer shows up on its own.
+
+- **Questions about a paper**: answer from the paper itself. Read `data/papers/<id>/paper.txt` (run `python scripts/paper.py <id>` if it is missing). Quote or cite the section. If the paper does not say, answer "the paper doesn't report that" and do not guess. Keep it to 2–6 sentences.
+- **Relevance or taste feedback** ("not relevant", "more like this", "too theoretical", a rating): say what you understood and what you will change. Ratings of 4–5 and 1–2 are signal; 3 is mostly neutral. A rating with no text gets an empty `text` (an acknowledgement), unless a pattern across ratings is worth telling the user about.
+- **Feedback about the issue itself** (length, depth, format): apply it to `profile.md` config or to how you write, and say so.
+
+**Learning.** Edit `profile.md`:
+- Update the `## Learned preferences` section. Write short, dated, concrete bullets, for example `- 2026-12-15: wants experimental results; skip simulation-only studies unless the sim-to-real gap is the point (from rating 2 on 2612.xxxxx)`. Merge or replace bullets that are out of date, and keep the section under about 25 bullets.
+- Change the user-authored sections (topic weights, keywords, exclude list, config) **only** when the user explicitly asked for it ("stop showing me theory papers", "6 is too many"). Say in the response exactly what you changed.
+- `python scripts/feedback.py stats` shows average ratings by topic and tag. Use it to see patterns across several ratings.
+
+Record all responses at once. Write them to `data/tmp/responses.json`:
+```json
+[{"feedback_id": "fb-…", "text": "reply shown under their comment", "changes": ["profile: added keyword 'in vivo' to the Gene editing topic"]}]
+```
+```
+python scripts/feedback.py respond <file>
+```
+Replies show up immediately under the user's comment on the original issue page (if the server is running). Replies to anything with text are also collected into the next issue's "Replies to your notes" section.
+
+**In respond-only mode, stop here:** run `python scripts/issue.py cleanup && python scripts/usage.py mark report && python scripts/usage.py report`, then tell the user in a few lines what you answered, what you changed in the profile, and the usage line it printed.
+
+## 3. Fetch candidates
+
+```
+python scripts/usage.py mark fetch && python scripts/fetch.py [--date D]
+```
+**Give this Bash call `timeout: 600000` (10 minutes).** The fetch can be slow on some networks (arXiv's API sometimes takes minutes). It prints its progress and timings to stderr.
+- Run it **once**. If Claude Code moves it to the background, wait for that same task to finish and read its output. Never start a second `fetch.py` while one is running: they would write the same files.
+- If it fails (an error, not slowness), run it once more. If it fails again, stop and report the error (see "When something goes wrong").
+
+It prints counts and writes `data/candidates/<date>.txt`: around 60 papers with abstracts and signals (Hugging Face upvotes, org, code, watchlist authors, Semantic Scholar h-index if available). A long listing is split into `<date>.part2.txt`, `<date>.part3.txt` and so on; the printed `listing` names every part. Read each part whole, with one plain Read per file (no offset or limit), and read all of them before ranking. Papers that were in an earlier issue, including one from earlier today, are already left out.
+
+## 4. Rank (your judgment, not the pre-filter score)
+
+`python scripts/usage.py mark rank`
+
+Read `profile.md` in full: About me, interests, notes, "What significant means to me", and above all **Learned preferences**. For each candidate, judge:
+- **Relevance (1–10)**: fit to the profile, with learned preferences counting more than keywords.
+- **Significance (1–10)**: how large and new the result is, whether it changes what is practical, the quality of evidence (real-world results, ablations, scale), open release, and credibility signals. Hugging Face upvotes and a known lab are hints, not proof. Penalize incremental benchmark tweaks, surveys and position papers.
+
+Pick `papers_per_issue` papers (or `--papers`) with the highest combined score, ranking significance slightly above relevance. **Balance the issue**: when the candidates allow it, cover more than one of the user's high-weight topics and do not let one subtopic fill more than half the issue. If nothing clears the bar, it is fine to publish fewer papers. Say so in the editor's note.
+
+## 5–6. Read and write each pick, one paper at a time
+
+First fetch all picks at once (still part of ranking):
+```
+python scripts/paper.py <id1> <id2> …
+```
+For each paper this prints an outline: sections with the line numbers they start on in `data/papers/<id>/paper.txt`, and every figure with its id and **verbatim caption**. Read using the line offsets:
+- `skim`: abstract, intro, conclusion.
+- `medium`: abstract, intro, the main results section(s), conclusion.
+- `deep`: the whole paper body (appendix only as needed).
+
+If a paper has no HTML version, use WebFetch on `https://arxiv.org/abs/<id>` (and the PDF if it is reachable) and mark it with no figures.
+
+Start the issue with `python scripts/issue.py new <date>` (the date `fetch.py` printed). It prints **`ISSUE KEY: …`**: the date for the day's first issue, or `<date>-2`, `<date>-3` … when there is already an issue today. Earlier issues are never overwritten, so there is nothing to ask the user. Use that key, written `<key>` below, everywhere from here on. Then, **for each pick in the order it should appear**, do all of this before moving to the next paper:
+1. `python scripts/usage.py mark paper --paper <id>`
+2. Read it (offsets above).
+3. Write its entry to `data/tmp/paper-<id>.json` (one paper object, schema below).
+4. `python scripts/issue.py add-paper <key> data/tmp/paper-<id>.json`. This checks required fields and figure ids now, while the paper is fresh. If it refuses, fix the entry and run it again.
+
+When all papers are added:
+```
+python scripts/usage.py mark editorial
+```
+Write the editor's note (2–3 sentences: the day's theme, or the one paper to read if you read nothing else) to `data/tmp/note.txt` and run `python scripts/issue.py set-note <key> data/tmp/note.txt`. `python scripts/issue.py show <key>` lists what's in the issue.
+
+The issue is stored in `data/issues/<key>.json`. Each paper entry looks like this:
+```json
+  {
+    "id": "2612.21549",
+    "title": "exact paper title",
+    "affiliations": "main labs, if stated in the paper",
+    "tags": ["short topic tag", "method tag"],
+    "scores": {"relevance": 8, "significance": 7},
+    "tldr": "One sentence: what they did and the headline result.",
+    "summary": "~120 words (skim ~60, deep ~200). Problem, approach, result. Plain language; define jargon once.",
+    "key_results": ["3 bullets (deep: up to 5), each a concrete finding with the paper's numbers and what they're compared against"],
+    "why_you": "2–4 sentences tied to specific profile interests, About me, or learned preferences.",
+    "why_future": "2–4 sentences: what this could change in technology if it holds up; be measured.",
+    "caveats": "Limits, missing baselines, sim-only, small n, unreleased code… (1–3 sentences).",
+    "figures": [{"id": "S6.F3", "note": "What to look at in the figure, in your words, grounded in the paper."}]
+  }
+```
+`title`, `authors`, `links`, `topics` and signals are filled in from the candidates file when you leave them out. Add `"links": {"code": "…"}` if you found a code link in the paper.
+
+**Accuracy rules (non-negotiable):**
+- Every number in `tldr`, `key_results`, `summary` and figure notes must appear in the paper text you read, with the same comparison and conditions. Do not round in a way that changes meaning, mix up metrics, or attach a number to the wrong baseline. If a claim is only in the abstract, that is fine, but keep the abstract's hedging.
+- Do not overstate. "Matches GPT-x on benchmark Y" is not "beats GPT-x". Simulation-only results must be described as such.
+
+**Figures:** include 0–2 real figures per paper when they show a key result well: a results plot, a clear comparison, a striking qualitative example. Skip architecture diagrams unless the architecture *is* the contribution, and skip figures that need the paper's context to make sense.
+- Use only figure ids that `paper.py` listed with at least one image (not `none x0`).
+- The caption shown to the reader is the paper's own caption, inserted by `render.py`; you cannot change it. Your `note` appears separately, labelled "Why this figure". Base the note only on the caption and the text around it: say what the axes, panels or colours show according to the paper and what the takeaway is. Never describe values you cannot confirm from the text.
+
+## 7. Render and report
+
+```
+python scripts/usage.py mark render && python scripts/render.py <key>
+```
+This writes `site/<key>.html`, `archive/<date>/daily-paper.md` (`daily-paper-2.md` for a second issue that day) and `site/index.html`, downloads the figures, attaches replies, and marks the papers as seen. If it fails because of a figure id, fix the entry (choose a listed id or drop the figure), re-run `issue.py add-paper`, and render again. Don't work around the check.
+
+Then write the usage report:
+```
+python scripts/usage.py mark report && python scripts/usage.py report
+```
+It saves `archive/<date>/usage-<time>-full.md` (and `.json`) and prints a one-line total with the split by step. Runs started from the web page get their report from the server instead, and the command says so.
+
+Run `python scripts/issue.py cleanup` to delete the temp files. Finish with a short report: the paths, `http://localhost:<server_port>/<key>.html` (port from `profile.md`, 8787 by default), the titles with one line each, how many feedback items you answered, and the usage line. If the server isn't running, remind the user: `python scripts/serve.py` (needed to rate and comment from the page).
+
+## When something goes wrong
+
+Run commands exactly as written. Don't redirect output to a file (`> data/tmp/x.log`) or pipe one script into another: only plain `python scripts/...` commands are pre-approved, so those get the command denied.
+
+Runs often happen unattended (on a schedule or from the web page), so nobody can answer a question mid-run. Don't stop to ask for confirmation: make the sensible choice and mention it in the final report. If a step really can't be completed (a script keeps failing, a network source is down, a tool is blocked), stop and end with a short message that says:
+1. which step failed;
+2. the exact command;
+3. the error or the last lines of its output;
+4. what you'd suggest.
+
+The user sees that message on the Desk and can reply to this same session to tell you how to carry on.
+
