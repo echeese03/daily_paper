@@ -50,7 +50,8 @@ def fetch_arxiv(categories: list[str], start: dt.date, end: dt.date) -> list[dic
         params = urllib.parse.urlencode({
             "search_query": query, "sortBy": "submittedDate", "sortOrder": "descending",
             "start": offset, "max_results": page})
-        _, body = http_get(f"https://export.arxiv.org/api/query?{params}", timeout=120)
+        _, body = http_get(f"https://export.arxiv.org/api/query?{params}", timeout=120,
+                           retries=5, rate_limit_wait=20)
         root = ET.fromstring(body)
         if total is None:
             total = int(root.findtext("os:totalResults", "0", ATOM))
@@ -97,7 +98,8 @@ def fetch_arxiv_ids(ids: list[str]) -> list[dict]:
     for i in range(0, len(ids), 100):
         chunk = ids[i:i + 100]
         params = urllib.parse.urlencode({"id_list": ",".join(chunk), "max_results": len(chunk)})
-        _, body = http_get(f"https://export.arxiv.org/api/query?{params}", timeout=120)
+        _, body = http_get(f"https://export.arxiv.org/api/query?{params}", timeout=120,
+                           retries=5, rate_limit_wait=20)
         out += [parse_entry(e) for e in ET.fromstring(body).findall("a:entry", ATOM)]
         time.sleep(3.1)
     return out

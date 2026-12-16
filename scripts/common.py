@@ -144,9 +144,10 @@ def log(msg: str) -> None:
 
 
 def http_get(url: str, *, timeout: int = 60, retries: int = 3, data: bytes | None = None,
-             headers: dict | None = None) -> tuple[str, bytes]:
+             headers: dict | None = None, rate_limit_wait: int = 10) -> tuple[str, bytes]:
     """GET (or POST when data is given). Returns (final_url, body). Retries on 429/5xx
-    and network errors, logging each retry and any slow request to stderr."""
+    and network errors, logging each retry and any slow request to stderr. On 429/503
+    waits Retry-After if given, else rate_limit_wait * 2**attempt (capped at 300s)."""
     hdrs = {"User-Agent": USER_AGENT}
     if headers:
         hdrs.update(headers)
@@ -155,6 +156,7 @@ def http_get(url: str, *, timeout: int = 60, retries: int = 3, data: bytes | Non
     last: Exception | None = None
     for attempt in range(retries):
         t0 = time.monotonic()
+        wait = 3 * (attempt + 1)
         try:
             req = urllib.request.Request(url, data=data, headers=hdrs)
             with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -167,9 +169,15 @@ def http_get(url: str, *, timeout: int = 60, retries: int = 3, data: bytes | Non
             last = e
             if e.code not in (408, 429) and e.code < 500:
                 raise
+            if e.code in (429, 503):
+                # Rate limited / overloaded: honor Retry-After, else back off hard
+                # (arXiv in particular keeps throttling clients that retry quickly).
+                wait = min(rate_limit_wait * 2 ** attempt, 300)
+                ra = (e.headers or {}).get("Retry-After", "")
+                if ra.strip().isdigit():
+                    wait = min(max(int(ra), 1), 600)
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             last = e
-        wait = 3 * (attempt + 1)
         if attempt + 1 < retries:
             log(f"[net] {host}: {last} after {time.monotonic() - t0:.0f}s; retry {attempt + 2}/{retries} in {wait}s")
             time.sleep(wait)
