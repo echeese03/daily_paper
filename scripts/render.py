@@ -26,13 +26,14 @@ from pathlib import Path
 from string import Template
 
 import feedback
-from common import (CANDIDATES, DATE_RE, ISSUE_JSON, ISSUE_RE, PAPERS, SEEN, SITE, STATE, issue_md_path,
+import metadata
+from common import (ARXIV_ID_RE, CANDIDATES, DATE_RE, ISSUE_JSON, ISSUE_RE, PAPERS, SEEN, SITE, STATE, issue_md_path,
                     issue_key, ordinal, published_issues, split_issue,
                     TEMPLATES, http_get, read_json, strip_version, utf8_stdout, write_json)
 
 REQUIRED = ["id", "tldr", "summary", "key_results", "why_you", "why_future"]
 MATH = re.compile(r"(\$\$.+?\$\$|\$[^$\n]+?\$)", re.S)
-LINK_LABELS = [("abs", "arXiv abstract"), ("pdf", "PDF"), ("html", "Full text (HTML)"),
+LINK_LABELS = [("abs", "arXiv abstract"), ("landing", "Published version"), ("pdf", "PDF"), ("html", "Full text (HTML)"),
                ("code", "Code"), ("project", "Project page"), ("hf", "Hugging Face")]
 
 
@@ -225,11 +226,20 @@ def load_issue(arg: str) -> tuple[dict, Path]:
         p.setdefault("categories", c.get("categories", []))
         p.setdefault("topics", c.get("matched_topics", []))
         p.setdefault("published", c.get("published", ""))
-        links = dict(c.get("links") or {
-            "abs": f"https://arxiv.org/abs/{p['id']}", "pdf": f"https://arxiv.org/pdf/{p['id']}",
-            "html": f"https://arxiv.org/html/{p['id']}"})
+        default = ({"abs": f"https://arxiv.org/abs/{p['id']}", "pdf": f"https://arxiv.org/pdf/{p['id']}",
+                    "html": f"https://arxiv.org/html/{p['id']}"} if ARXIV_ID_RE.match(p["id"])
+                   else {"landing": f"https://openalex.org/{p['id']}"})
+        links = dict(c.get("links") or default)
         links.update(p.get("links") or {})
+        if not links.get("abs") and not links.get("landing"):
+            raise RenderError(f"paper #{i} ({p['id']}): needs links.abs or links.landing")
         p["links"] = links
+        oa = c.get("openalex") or {}
+        p["labs"] = resolve_labs(p.get("labs"), oa.get("labs", []))
+        venue = p.get("venue") or oa.get("venue") or (c.get("s2") or {}).get("venue") or ""
+        if isinstance(venue, str):
+            venue = {"name": venue, "url": links.get("landing", "")} if venue else {}
+        p["venue"] = venue
         sig = {}
         if c.get("hf"):
             sig["hf_upvotes"] = c["hf"].get("upvotes", 0)
@@ -239,6 +249,23 @@ def load_issue(arg: str) -> tuple[dict, Path]:
             sig["max_author_hindex"] = c["s2"].get("max_author_hindex")
         p["signals"] = {**sig, **(p.get("signals") or {})}
     return issue, path
+
+
+def resolve_labs(given, known: list[dict]) -> list[dict]:
+    """The paper's 1-3 main labs as [{name, url}]. Taken from the entry when Claude wrote
+    them (names, or {name, url}), else from OpenAlex; names get a homepage link."""
+    if given is None:
+        return [{"name": l["name"], "url": l.get("url", "")} for l in known[:3]]
+    if isinstance(given, str):
+        given = [x.strip() for x in given.split(",") if x.strip()]
+    out = []
+    for g in given[:3]:
+        if isinstance(g, dict):
+            out.append({"name": g.get("name", ""), "url": g.get("url", "")}
+                       if g.get("url") else metadata.lab_link(g.get("name", ""), known))
+        elif str(g).strip():
+            out.append(metadata.lab_link(str(g).strip(), known))
+    return [l for l in out if l["name"]]
 
 
 def same_day(key: str, keys: list[str]) -> int:
@@ -358,26 +385,41 @@ def fb_widget(pid: str | None, label: str) -> str:
 FB_HINT = "Comment, question, or feedback (e.g. 'more like this', 'not relevant because…', 'how does this compare to X?')"
 
 
+def main_link(p: dict) -> str:
+    return "abs" if p["links"].get("abs") else "landing"
+
+
+def labs_md(p: dict) -> str:
+    labs = [f"[{l['name']}]({l['url']})" if l.get("url") else l["name"] for l in p.get("labs") or []]
+    if labs:
+        return " · " + ", ".join(labs)
+    return f" · {p['affiliations']}" if p.get("affiliations") else ""
+
+
 def paper_html(n: int, p: dict, figs: list[dict]) -> str:
     tags = "".join(f'<span class="tag">{esc(t)}</span>' for t in p.get("tags", []))
     cats = ", ".join(p.get("categories", [])[:3])
     sig = p.get("signals", {})
-    chips = []
+    chips = [f'<a href="{esc(l["url"])}">{esc(l["name"])}</a>' if l.get("url") else esc(l["name"])
+             for l in p.get("labs") or []]
+    if not chips and sig.get("org"):
+        chips.append(esc(sig["org"]))
+    v = p.get("venue") or {}
+    if v.get("name"):
+        chips.append(f'<a href="{esc(v["url"])}">{esc(v["name"])}</a>' if v.get("url") else esc(v["name"]))
     if sig.get("hf_upvotes"):
         chips.append(f'▲ {sig["hf_upvotes"]} on Hugging Face')
-    if sig.get("org"):
-        chips.append(esc(sig["org"]))
     if p["links"].get("code"):
         chips.append("code released")
     sc = p.get("scores") or {}
     if sc:
         chips.append(f'relevance {sc.get("relevance", "?")}/10 · significance {sc.get("significance", "?")}/10')
     links = "".join(
-        f'<a{" class=primary" if k == "abs" else ""} href="{esc(p["links"][k])}">{lbl}</a>'
+        f'<a{" class=primary" if k == main_link(p) else ""} href="{esc(p["links"][k])}">{lbl}</a>'
         for k, lbl in LINK_LABELS if p["links"].get(k))
     results = "".join(f"<li>{inline(r)}</li>" for r in p["key_results"])
     byline = esc(authors_str(p.get("authors")))
-    if p.get("affiliations"):
+    if p.get("affiliations") and not p.get("labs"):  # issues from before labs were linked
         byline += f' · {esc(p["affiliations"])}'
     if cats:
         byline += f" · {esc(cats)}"
@@ -386,7 +428,7 @@ def paper_html(n: int, p: dict, figs: list[dict]) -> str:
     return f"""
 <article class="paper" id="p{n}">
   <div class="kicker"><span class="num">{n}</span>{tags}</div>
-  <h3><a href="{esc(p['links']['abs'])}">{inline(p['title'])}</a></h3>
+  <h3><a href="{esc(p['links'][main_link(p)])}">{inline(p['title'])}</a></h3>
   <div class="byline">{byline}</div>
   {f'<div class="signals">{"".join(f"<span>{c}</span>" for c in chips)}</div>' if chips else ''}
   <div class="tldr-box">{inline(p['tldr'])}</div>
@@ -442,7 +484,8 @@ def issue_md(issue: dict, figs: dict, mailbag: list[dict]) -> str:
     for i, p in enumerate(issue["papers"], 1):
         links = " · ".join(f"[{lbl}]({p['links'][k]})" for k, lbl in LINK_LABELS if p["links"].get(k))
         L += ["---", "", f"## {i}. {p['title']}", "",
-              f"*{authors_str(p.get('authors'))}*" + (f" · {p['affiliations']}" if p.get("affiliations") else ""),
+              f"*{authors_str(p.get('authors'))}*" + labs_md(p)
+              + (f" · {p['venue']['name']}" if (p.get("venue") or {}).get("name") else ""),
               "", links, "", f"**TL;DR:** {p['tldr']}", ""]
         for f in figs[p["id"]]:
             for x in f["files"]:

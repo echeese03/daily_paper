@@ -1,15 +1,16 @@
 """Gather candidate papers for an issue.
 
 Sources: arXiv API (configured categories, submission window), Hugging Face
-Daily Papers (community upvotes), Semantic Scholar (author h-index, citations;
-best effort). Drops papers already featured (data/seen.json), pre-filters by
-the keyword profile, and writes:
+Daily Papers (community upvotes), OpenAlex (new papers from the profile's
+`venues:`, plus labs/venue/citations for the shortlist), Semantic Scholar
+(author h-index, citations, venue; best effort). Drops papers already featured
+(data/seen.json), pre-filters by the keyword profile, and writes:
 
   data/candidates/<date>.json   full records
   data/candidates/<date>.txt    compact listing for Claude to read and rank, split into
                                 <date>.part2.txt, part3... when it is long
 
-Usage: python scripts/fetch.py [--date YYYY-MM-DD] [--lookback N] [--max N] [--no-s2]
+Usage: python scripts/fetch.py [--date YYYY-MM-DD] [--lookback N] [--max N] [--no-s2] [--no-openalex]
 """
 from __future__ import annotations
 
@@ -24,7 +25,9 @@ import time
 import urllib.parse
 import xml.etree.ElementTree as ET
 
-from common import (CANDIDATES, SEEN, STATE, TEMPLATE_MARK, UNFILLED_PROFILE, http_get, keyword_pattern, load_profile,
+import metadata
+from common import (ARXIV_ID_RE, CANDIDATES, SEEN, STATE, TEMPLATE_MARK, UNFILLED_PROFILE, http_get,
+                    keyword_pattern, load_profile,
                     read_json, strip_version, utf8_stdout, write_json, WEIGHTS)
 
 ATOM = {"a": "http://www.w3.org/2005/Atom", "arxiv": "http://arxiv.org/schemas/atom",
@@ -137,12 +140,20 @@ def fetch_hf(start: dt.date, end: dt.date) -> dict[str, dict]:
 
 # ---------------------------------------------------------------- Semantic Scholar
 
+def s2_key(c: dict) -> str:
+    if ARXIV_ID_RE.match(c["id"]):
+        return f"ARXIV:{c['id']}"
+    doi = (c.get("openalex") or {}).get("doi", "")
+    return "DOI:" + doi.split("doi.org/", 1)[-1] if doi else ""
+
+
 def enrich_s2(cands: list[dict]) -> None:
-    ids = [f"ARXIV:{c['id']}" for c in cands]
+    cands = [c for c in cands if s2_key(c)]
+    ids = [s2_key(c) for c in cands]
     if not ids:
         return
     url = ("https://api.semanticscholar.org/graph/v1/paper/batch?"
-           "fields=citationCount,influentialCitationCount,authors.name,authors.hIndex")
+           "fields=citationCount,influentialCitationCount,venue,journal,authors.name,authors.hIndex")
     headers = {"Content-Type": "application/json"}
     if os.environ.get("S2_API_KEY"):  # free key: semanticscholar.org/product/api
         headers["x-api-key"] = os.environ["S2_API_KEY"]
@@ -160,7 +171,8 @@ def enrich_s2(cands: list[dict]) -> None:
         hs = [a.get("hIndex") or 0 for a in rec.get("authors", [])]
         c["s2"] = {"citations": rec.get("citationCount", 0),
                    "influential_citations": rec.get("influentialCitationCount", 0),
-                   "max_author_hindex": max(hs) if hs else 0}
+                   "max_author_hindex": max(hs) if hs else 0,
+                   "venue": rec.get("venue") or (rec.get("journal") or {}).get("name") or ""}
     log(f"Semantic Scholar: matched {hits}/{len(cands)}")
 
 
@@ -188,10 +200,14 @@ def prefilter(cands: list[dict], profile: dict, cap: int, hf_min: int) -> list[d
         if hits:
             score += 3
             c["watchlist_authors"] = hits
-        org = c.get("hf", {}).get("org", "")
+        oa = c.get("openalex") or {}
+        org = " | ".join([c.get("hf", {}).get("org", "")] +
+                         [n for l in oa.get("labs", []) for n in [l["name"], *l.get("acronyms", [])]])
         lab_hits = [p.pattern for p in labs if p.search(org) or p.search(abstract)]
         if lab_hits:
             score += 1.5
+        if oa.get("venue") and matched:  # on-topic and peer reviewed
+            score += 1.0
         up = c.get("hf", {}).get("upvotes", 0)
         score += min(5.0, math.log2(1 + up)) if up else 0
         if c["code_urls"] or c.get("hf", {}).get("github"):
@@ -209,6 +225,11 @@ def prefilter(cands: list[dict], profile: dict, cap: int, hf_min: int) -> list[d
     for c in ranked:  # strongly upvoted papers always get a look
         if c.get("hf", {}).get("upvotes", 0) >= hf_min and c["prefilter_score"] > 0:
             chosen[c["id"]] = c
+    # So do on-topic papers from the watched venues, which arXiv's volume would otherwise drown out.
+    venue_hits = [c for c in ranked if (c.get("openalex") or {}).get("venue")
+                  and c["matched_topics"] and c["prefilter_score"] >= 5]
+    for c in venue_hits[:max(3, cap // 6)]:
+        chosen[c["id"]] = c
     for c in ranked:
         if len(chosen) >= cap:
             break
@@ -221,8 +242,15 @@ def prefilter(cands: list[dict], profile: dict, cap: int, hf_min: int) -> list[d
 
 def links(c: dict) -> dict:
     aid = c["id"]
-    l = {"abs": f"https://arxiv.org/abs/{aid}", "pdf": f"https://arxiv.org/pdf/{aid}",
-         "html": f"https://arxiv.org/html/{aid}"}
+    oa = c.get("openalex") or {}
+    if ARXIV_ID_RE.match(aid):
+        l = {"abs": f"https://arxiv.org/abs/{aid}", "pdf": f"https://arxiv.org/pdf/{aid}",
+             "html": f"https://arxiv.org/html/{aid}"}
+    else:
+        l = {"pdf": oa["oa_url"]} if oa.get("oa_url", "").lower().endswith(".pdf") else {}
+    venue_url = oa.get("venue", {}).get("url") or oa.get("doi") or ""
+    if venue_url:
+        l["landing"] = venue_url
     if c.get("hf"):
         l["hf"] = f"https://huggingface.co/papers/{aid}"
     code = c.get("hf", {}).get("github") or (c["code_urls"][0] if c["code_urls"] else "")
@@ -251,14 +279,24 @@ def write_listing(path, date: str, cands: list[dict], window: str) -> list:
         if c.get("s2"):
             s2 = c["s2"]
             sig.append(f"max author h-index {s2['max_author_hindex']}, cites {s2['citations']}")
+        oa = c.get("openalex") or {}
+        venue = oa.get("venue", {}).get("name") or (c.get("s2") or {}).get("venue")
+        if venue:
+            sig.append(f"venue {venue}")
         if c.get("watchlist_authors"):
             sig.append("watchlist: " + ", ".join(c["watchlist_authors"]))
         if c["links"].get("code"):
             sig.append("code: " + c["links"]["code"])
         authors = ", ".join(c["authors"][:6]) + (" et al." if len(c["authors"]) > 6 else "")
         abstract = c["abstract"] if len(c["abstract"]) <= 1100 else c["abstract"][:1100] + "…"
+        labs = "; ".join(l["name"] for l in oa.get("labs", []))
+        if not ARXIV_ID_RE.match(c["id"]):
+            src = ("open access: " + oa["oa_url"]) if oa.get("open_access") and oa.get("oa_url") \
+                else "not open access, abstract only"
+            sig.append(f"not on arXiv ({src})")
         lines += [f"[{i}] {c['id']}  {c['title']}",
                   f"    {authors}",
+                  (f"    labs: {labs}" if labs else None),
                   f"    {c['primary_category']} | {c['published']} | topics: {', '.join(c['matched_topics']) or '-'}",
                   f"    signals: {'; '.join(sig)}",
                   (f"    comment: {c['comment']}" if c.get("comment") else None),
@@ -292,6 +330,7 @@ def main() -> None:
     ap.add_argument("--lookback", type=int)
     ap.add_argument("--max", type=int)
     ap.add_argument("--no-s2", action="store_true")
+    ap.add_argument("--no-openalex", action="store_true")
     args = ap.parse_args()
 
     profile = load_profile()
@@ -343,9 +382,29 @@ def main() -> None:
                                                  "project_page", "comments")}
             by_id[i]["sources"] = sorted(set(by_id[i]["sources"]) | {"huggingface"})
 
+    venue_papers = []
+    if profile["venues"] and not args.no_openalex:
+        try:
+            venue_papers = step("OpenAlex venues", metadata.fetch_venues, profile["venues"], start, end)
+        except Exception as ex:  # a bonus source; never fail the run on it
+            log(f"OpenAlex venues: skipped ({ex})")
+    for v in venue_papers:
+        if v["id"] in by_id:  # the arXiv preprint of a journal/conference paper
+            by_id[v["id"]]["openalex"] = v["openalex"]
+            by_id[v["id"]]["sources"] = sorted(set(by_id[v["id"]]["sources"]) | {"openalex"})
+        else:
+            by_id[v["id"]] = v
+
     pool = [c for c in by_id.values() if c["id"] not in seen]
     log(f"Pool: {len(by_id)} unique, {len(by_id) - len(pool)} already featured")
-    cands = prefilter(pool, profile, cap, cfg["hf_min_upvotes"])
+    cands = prefilter(pool, profile, cap * 3, cfg["hf_min_upvotes"])
+    if not args.no_openalex:
+        try:  # labs and venues for the shortlist, then rank again with them
+            hits = step("OpenAlex labs and venues", metadata.enrich, cands)
+            log(f"OpenAlex: matched {hits}/{len(cands)}")
+        except Exception as ex:
+            log(f"OpenAlex enrichment: skipped ({ex})")
+    cands = prefilter(cands, profile, cap, cfg["hf_min_upvotes"])
     if not args.no_s2:
         step("Semantic Scholar", enrich_s2, cands)
     for c in cands:
@@ -360,6 +419,7 @@ def main() -> None:
         for t in c["matched_topics"]:
             by_topic[t] = by_topic.get(t, 0) + 1
     print(json.dumps({"date": args.date, "window": window, "arxiv": len(arxiv), "hf": len(hf),
+                      "openalex_venues": len(venue_papers),
                       "pool": len(pool), "candidates": len(cands), "by_topic": by_topic,
                       "seconds": took,
                       "listing": [str(p) for p in listing]}, indent=1))

@@ -69,7 +69,7 @@ python scripts/usage.py mark fetch && python scripts/fetch.py [--date D]
 - Run it **once**. If Claude Code moves it to the background, wait for that same task to finish and read its output. Never start a second `fetch.py` while one is running: they would write the same files.
 - If it fails (an error, not slowness), run it once more. If it fails again, stop and report the error (see "When something goes wrong").
 
-It prints counts and writes `data/candidates/<date>.txt`: around 60 papers with abstracts and signals (Hugging Face upvotes, org, code, watchlist authors, Semantic Scholar h-index if available). A long listing is split into `<date>.part2.txt`, `<date>.part3.txt` and so on; the printed `listing` names every part. Read each part whole, with one plain Read per file (no offset or limit), and read all of them before ranking. Papers that were in an earlier issue, including one from earlier today, are already left out.
+It prints counts and writes `data/candidates/<date>.txt`: around 60 papers with abstracts and signals (Hugging Face upvotes, org, code, watchlist authors, Semantic Scholar h-index, the venue if the paper appeared in a journal or conference, and a `labs:` line with the 1–3 main institutions from OpenAlex). Papers come from arXiv, Hugging Face Daily Papers and, through OpenAlex, new papers in the venues listed under `venues:` in `profile.md`. A venue paper that has an arXiv copy is listed under its arXiv id. One that doesn't has an OpenAlex id (`W…`) and says `not on arXiv` with where to read it. OpenAlex and Semantic Scholar are best effort: if either is down the listing just lacks those signals. A long listing is split into `<date>.part2.txt`, `<date>.part3.txt` and so on; the printed `listing` names every part. Read each part whole, with one plain Read per file (no offset or limit), and read all of them before ranking. Papers that were in an earlier issue, including one from earlier today, are already left out.
 
 ## 4. Rank (your judgment, not the pre-filter score)
 
@@ -92,7 +92,11 @@ For each paper this prints an outline: sections with the line numbers they start
 - `medium`: abstract, intro, the main results section(s), conclusion.
 - `deep`: the whole paper body (appendix only as needed).
 
+For arXiv papers the outline also prints the paper's own **authors/affiliations** block: use it for `labs`.
+
 If a paper has no HTML version, use WebFetch on `https://arxiv.org/abs/<id>` (and the PDF if it is reachable) and mark it with no figures.
+
+A paper that isn't on arXiv (`W…` id) gets no text file. `paper.py` prints its venue, its labs, its abstract and either an open-access link (read it with WebFetch, as for a PDF-only paper) or "not open access". For a paper that isn't open access, write the entry from the abstract alone, keep the depth modest, and say in `caveats` that only the abstract was available. Such papers have no figures.
 
 Start the issue with `python scripts/issue.py new <date>` (the date `fetch.py` printed). It prints **`ISSUE KEY: …`**: the date for the day's first issue, or `<date>-2`, `<date>-3` … when there is already an issue today. Earlier issues are never overwritten, so there is nothing to ask the user. Use that key, written `<key>` below, everywhere from here on. Then, **for each pick in the order it should appear**, do all of this before moving to the next paper:
 1. `python scripts/usage.py mark paper --paper <id>`
@@ -111,7 +115,7 @@ The issue is stored in `data/issues/<key>.json`. Each paper entry looks like thi
   {
     "id": "2612.21549",
     "title": "exact paper title",
-    "affiliations": "main labs, if stated in the paper",
+    "labs": ["NVIDIA", "UC Berkeley"],
     "tags": ["short topic tag", "method tag"],
     "scores": {"relevance": 8, "significance": 7},
     "tldr": "One sentence: what they did and the headline result.",
@@ -124,6 +128,10 @@ The issue is stored in `data/issues/<key>.json`. Each paper entry looks like thi
   }
 ```
 `title`, `authors`, `links`, `topics` and signals are filled in from the candidates file when you leave them out. Add `"links": {"code": "…"}` if you found a code link in the paper.
+
+**`labs`**: the 1–3 main labs the work comes from: universities, companies or institutes, with the one that contributed the most authors (or the senior author) first. Take them from the paper's own author block when it states them, using the common short name ("UC Berkeley", "Google DeepMind", "NVIDIA", "Tsinghua University"). A specific lab inside a company is fine when the paper names it ("Meta Superintelligence Labs"). Leave `labs` out to use the candidate listing's `labs:` line as it is, which suits most papers. Write it yourself when the paper says something different or the listing has no `labs:` line. Never guess: if neither the paper nor the listing names an institution, leave `labs` out. Each lab is shown as a link to its homepage, found through OpenAlex when the page is rendered.
+
+**`venue`** (optional): the venue comes from OpenAlex or Semantic Scholar. Set it yourself only when the arXiv comment states an acceptance the metadata doesn't show yet (`"venue": "ICRA 2027"`).
 
 **Accuracy rules (non-negotiable):**
 - Every number in `tldr`, `key_results`, `summary` and figure notes must appear in the paper text you read, with the same comparison and conditions. Do not round in a way that changes meaning, mix up metrics, or attach a number to the wrong baseline. If a claim is only in the abstract, that is fine, but keep the abstract's hedging.

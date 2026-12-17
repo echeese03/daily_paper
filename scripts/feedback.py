@@ -24,7 +24,7 @@ import sys
 import threading
 from collections import defaultdict
 
-from common import (ARCHIVE, ARXIV_ID_RE, ISSUE_RE, FEEDBACK, issue_key, ISSUE_JSON, PAPERS, RESPONSES,
+from common import (ARCHIVE, PAPER_ID_RE, ISSUE_RE, FEEDBACK, issue_key, ISSUE_JSON, PAPERS, RESPONSES,
                     append_jsonl, now_iso, read_json, read_jsonl, strip_version, utf8_stdout)
 
 MAX_TEXT = 4000
@@ -42,7 +42,7 @@ def add_item(issue: str, paper_id: str | None, rating: int | None, text: str | N
         raise ValueError("bad issue (YYYY-MM-DD or YYYY-MM-DD-N)")
     if paper_id:
         paper_id = strip_version(paper_id)
-        if not ARXIV_ID_RE.match(paper_id):
+        if not PAPER_ID_RE.match(paper_id):
             raise ValueError("bad paper id")
     if rating is not None and (not isinstance(rating, int) or not 1 <= rating <= 5):
         raise ValueError("rating must be 1-5")

@@ -1,6 +1,9 @@
 """Fetch a paper's arXiv HTML and extract full text + figures with VERBATIM captions.
 
-Usage: python scripts/paper.py <arxiv_id> [<arxiv_id> ...]
+Usage: python scripts/paper.py <id> [<id> ...]
+
+<id> is an arXiv id, or an OpenAlex id (W...) for a paper that isn't on arXiv: for
+those it prints where to read the paper (open-access copy or publisher page).
 
 Writes data/papers/<id>/paper.json (sections, figures) and paper.txt (readable
 full text with line numbers per section), then prints an outline: sections with
@@ -18,7 +21,8 @@ import urllib.error
 import urllib.parse
 from html.parser import HTMLParser
 
-from common import PAPERS, http_get, strip_version, utf8_stdout, write_json, ARXIV_ID_RE
+from common import (PAPERS, http_get, strip_version, utf8_stdout, write_json, ARXIV_ID_RE,
+                    OPENALEX_ID_RE)
 
 BLOCK = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "figcaption",
          "section", "table", "blockquote", "ul", "ol", "dd", "dt"}
@@ -143,12 +147,19 @@ def parse_figure(chunk: str, fid: str, base: str) -> dict | None:
 
 
 def extract(html: str, url: str) -> dict:
-    title_m = re.search(r"<h1 class=\"ltx_title ltx_title_document\">(.*?)</h1>", html, re.S)
+    title_m = re.search(r"<h1 class=\"ltx_title ltx_title_document\"[^>]*>(.*?)</h1>", html, re.S)
     abs_m = re.search(r"<div class=\"ltx_abstract\"", html)
     abstract = ""
     if abs_m:
         frag = html[abs_m.start():balanced(html, abs_m.start(), "div")]
         abstract = re.sub(r"^Abstract\s*", "", to_text(frag))
+
+    # Authors and affiliations as printed (layouts vary too much to parse into fields).
+    authors_block = ""
+    au_m = re.search(r"<div class=\"ltx_authors\"", html)
+    if au_m:
+        frag = html[au_m.start():balanced(html, au_m.start(), "div")]
+        authors_block = re.sub(r"\s+", " ", re.sub(r"Affiliation:\s*", "", to_text(frag))).strip()[:2500]
 
     figures = []
     for s, e, fid in top_level(html, "figure", r"\bltx_figure\b(?!_panel)"):
@@ -174,13 +185,15 @@ def extract(html: str, url: str) -> dict:
         sections.append({"id": sid, "title": title, "text": to_text(body)})
 
     return {"title": inline_text(title_m.group(1)) if title_m else "", "abstract": abstract,
-            "sections": sections, "figures": figures}
+            "authors_block": authors_block, "sections": sections, "figures": figures}
 
 
 def fetch_paper(aid: str) -> dict:
     aid = strip_version(aid)
+    if OPENALEX_ID_RE.match(aid):
+        return fetch_openalex(aid)
     if not ARXIV_ID_RE.match(aid):
-        raise SystemExit(f"not an arXiv id: {aid}")
+        raise SystemExit(f"not an arXiv or OpenAlex id: {aid}")
     d = PAPERS / aid
     d.mkdir(parents=True, exist_ok=True)
     src = d / "source.html"
@@ -206,8 +219,25 @@ def fetch_paper(aid: str) -> dict:
     return rec
 
 
+def fetch_openalex(wid: str) -> dict:
+    """A paper that isn't on arXiv: no HTML to extract, so record where to read it."""
+    import metadata
+    w = metadata.work(wid)
+    sig = metadata.openalex_signals(w)
+    rec = {"id": wid, "html_available": False, "html_url": None, "title": w.get("title") or "",
+           "abstract": metadata.abstract_text(w.get("abstract_inverted_index")), "sections": [],
+           "figures": [], "read_url": sig["oa_url"] if sig["open_access"] else "",
+           "landing_url": sig["venue"].get("url") or sig["doi"], "venue": sig["venue"].get("name", ""),
+           "labs": [l["name"] for l in sig["labs"]]}
+    (PAPERS / wid).mkdir(parents=True, exist_ok=True)
+    write_json(PAPERS / wid / "paper.json", rec)
+    return rec
+
+
 def write_txt(rec: dict) -> list[tuple[int, dict]]:
     lines = [f"# {rec['title']}", f"arXiv:{rec['id']}  {rec.get('html_url') or ''}", ""]
+    if rec.get("authors_block"):
+        lines += ["## Authors and affiliations (as printed)", rec["authors_block"], ""]
     if rec["abstract"]:
         lines += ["## Abstract", rec["abstract"], ""]
     starts = []
@@ -235,6 +265,17 @@ def main() -> None:
         raise SystemExit(__doc__)
     for aid in ids:
         rec = fetch_paper(aid)
+        if OPENALEX_ID_RE.match(rec["id"]):
+            print(f"== {rec['id']}: {rec['title']}  (not on arXiv; {rec['venue'] or 'venue unknown'})")
+            if rec["labs"]:
+                print(f"   labs (OpenAlex): {'; '.join(rec['labs'])}")
+            if rec["read_url"]:
+                print(f"   open access: read {rec['read_url']} with WebFetch. No figures available.")
+            else:
+                print(f"   not open access: write it from the abstract below (say so in caveats); "
+                      f"publisher page {rec['landing_url']}. No figures available.")
+            print(f"   abstract: {rec['abstract']}\n")
+            continue
         if not rec["html_available"]:
             print(f"== {rec['id']}: no arXiv HTML version (PDF-only). No figures available; "
                   f"read https://arxiv.org/abs/{rec['id']} or the PDF instead.\n")
@@ -243,6 +284,9 @@ def main() -> None:
         total = sum(len(s["text"]) for s in rec["sections"])
         print(f"== {rec['id']}: {rec['title']}")
         print(f"   text: {PAPERS / rec['id'] / 'paper.txt'}  ({total:,} chars)")
+        if rec.get("authors_block"):
+            ab = rec["authors_block"]
+            print(f"   authors/affiliations: {ab[:600]}{'…' if len(ab) > 600 else ''}")
         for line, s in starts:
             print(f"   line {line:>5}  [{s['id']}] {s['title']}  ({len(s['text']):,} chars)")
         print(f"   figures ({len(rec['figures'])}):")

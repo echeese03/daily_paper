@@ -31,6 +31,11 @@ RESPONSES = DATA / "responses.jsonl"
 
 USER_AGENT = "daily-paper/0.1 (personal research digest)"
 ARXIV_ID_RE = re.compile(r"^\d{4}\.\d{4,5}$")
+# Papers not on arXiv (journal/conference papers found through OpenAlex) use their OpenAlex id.
+OPENALEX_ID_RE = re.compile(r"^W\d{5,12}$")
+PAPER_ID_RE = re.compile(rf"{ARXIV_ID_RE.pattern}|{OPENALEX_ID_RE.pattern}")
+INSTITUTIONS = DATA / "institutions.json"   # OpenAlex institution cache (names, homepages)
+VENUE_SOURCES = DATA / "venue_sources.json" # profile venue name -> OpenAlex source id
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 # An issue key is its date, plus "-N" for the Nth issue of that day (2026-12-16-2).
 ISSUE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})(?:-([2-9]|[1-9]\d+))?$")
@@ -173,6 +178,31 @@ def http_get(url: str, *, timeout: int = 60, retries: int = 3, data: bytes | Non
     raise last
 
 
+def openalex(path: str, params: dict | None = None, *, timeout: int = 60, retries: int = 3) -> dict:
+    """GET api.openalex.org/<path> as JSON. Without a key OpenAlex allows about 1000
+    list calls a day; set OPENALEX_API_KEY (free at openalex.org) for more."""
+    params = dict(params or {})
+    if os.environ.get("OPENALEX_API_KEY"):
+        params["api_key"] = os.environ["OPENALEX_API_KEY"]
+    url = f"https://api.openalex.org/{path.lstrip('/')}"
+    if params:
+        url += "?" + urllib.parse.urlencode(params, safe=":|,")
+    _, body = http_get(url, timeout=timeout, retries=retries)
+    return json.loads(body)
+
+
+def short_oa_id(url_or_id: str) -> str:
+    """'https://openalex.org/I123' -> 'I123'."""
+    return (url_or_id or "").rstrip("/").rsplit("/", 1)[-1]
+
+
+def clean_institution(name: str, kind: str = "company") -> str:
+    """OpenAlex disambiguates companies by country: 'Meta (United States)' -> 'Meta'.
+    Universities keep theirs ('HKUST (Guangzhou)' is a different campus)."""
+    name = (name or "").strip()
+    return re.sub(r"\s*\([^()]*\)$", "", name).strip() if kind == "company" else name
+
+
 # ---------------------------------------------------------------- JSON storage
 
 def read_json(path: Path, default):
@@ -233,7 +263,7 @@ NO_PROFILE = ("There's no profile.md yet. Open Claude Code in this folder and ru
 
 
 def load_profile(path: Path = PROFILE) -> dict:
-    """Parse profile.md into {config, topics, exclude, authors, labs, raw}.
+    """Parse profile.md into {config, topics, exclude, authors, labs, venues, raw}.
 
     Format (see profile.md): YAML-ish frontmatter of `key: value` lines, then
     `### Topic name (weight: high)` headings followed by a `keywords:` line.
@@ -252,7 +282,7 @@ def load_profile(path: Path = PROFILE) -> dict:
                 k, v = line.split(":", 1)
                 config[k.strip()] = _parse_scalar(v)
 
-    topics, exclude, authors, labs = [], [], [], []
+    topics, exclude, authors, labs, venues = [], [], [], [], []
     section = None
     current = None
     for line in body.splitlines():
@@ -267,7 +297,7 @@ def load_profile(path: Path = PROFILE) -> dict:
                        "weight": (h3.group(2) or "medium").lower(), "keywords": []}
             topics.append(current)
             continue
-        kv = re.match(r"^\s*(keywords|authors|labs)\s*:\s*(.*)$", line, re.I)
+        kv = re.match(r"^\s*(keywords|authors|labs|venues)\s*:\s*(.*)$", line, re.I)
         if not kv:
             continue
         key, val = kv.group(1).lower(), kv.group(2)
@@ -276,7 +306,7 @@ def load_profile(path: Path = PROFILE) -> dict:
         elif section and section.startswith("exclude") and key == "keywords":
             exclude += _csv(val)
         elif section and section.startswith("watchlist"):
-            (authors if key == "authors" else labs).extend(_csv(val))
+            {"authors": authors, "labs": labs, "venues": venues}.get(key, []).extend(_csv(val))
 
     config.setdefault("papers_per_issue", 6)
     config.setdefault("depth", "medium")
@@ -286,7 +316,7 @@ def load_profile(path: Path = PROFILE) -> dict:
     config.setdefault("arxiv_categories", ["cs.LG", "cs.CL", "cs.AI", "cs.RO"])
     config.setdefault("server_port", 8787)
     return {"config": config, "topics": topics, "exclude": exclude,
-            "authors": authors, "labs": labs, "raw": text}
+            "authors": authors, "labs": labs, "venues": venues, "raw": text}
 
 
 def keyword_pattern(kw: str) -> re.Pattern:

@@ -60,6 +60,10 @@ def validate(p: dict) -> list[str]:
     errs = [f"missing {k}" for k in REQUIRED if not p.get(k)]
     if p.get("key_results") is not None and not isinstance(p["key_results"], list):
         errs.append("key_results must be a list")
+    labs = p.get("labs")
+    if labs is not None and (not isinstance(labs, list) or len(labs) > 3
+                             or not all(isinstance(l, str) or (isinstance(l, dict) and l.get("name")) for l in labs)):
+        errs.append('labs must be a list of 1-3 names (or {"name", "url"} objects)')
     figs = p.get("figures") or []
     if figs:
         rec = read_json(PAPERS / p["id"] / "paper.json", None)

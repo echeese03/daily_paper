@@ -73,7 +73,7 @@ Write the profile to `data/tmp/profile.new.md` in exactly the format of `profile
 - The settings block: `papers_per_issue` and `depth` from step 4; `lookback_days: 4`, `max_candidates_for_review: 60`, `hf_min_upvotes: 10`, `server_port: 8787`; `arxiv_categories` from step 3 as `[a, b, c]`.
 - `# My research profile` and the two short paragraphs about editing and the topic format. Leave out the template's "TEMPLATE:" comment and its placeholder text.
 - `## About me`: two or three sentences from their answer to "What do you do?", written so a reader knows what they'd do with a paper (build on it, teach it, invest, just enjoy it). `/daily-paper` uses this for each paper's "why it matters to you".
-- `## Interests` with the confirmed topics (`### Name (weight: high)`, a `keywords:` line, a `Notes:` line), `## Exclude` (`keywords: …`; at least something sensible like `survey of surveys` if they gave nothing), `## Watchlist` (`authors: …` and `labs: …`, either may be empty), `## What "significant" means to me` (bullets), and `## Learned preferences` copied from the example (the comment plus the "(none yet…)" bullet).
+- `## Interests` with the confirmed topics (`### Name (weight: high)`, a `keywords:` line, a `Notes:` line), `## Exclude` (`keywords: …`; at least something sensible like `survey of surveys` if they gave nothing), `## Watchlist` (`authors: …`, `labs: …` and `venues: …`, any may be empty; `venues` lists journals or conferences, such as Science Robotics or IEEE Transactions on Robotics, whose new papers are pulled in through OpenAlex), `## What "significant" means to me` (bullets), and `## Learned preferences` copied from the example (the comment plus the "(none yet…)" bullet).
 
 Then:
 

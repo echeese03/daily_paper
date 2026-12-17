@@ -62,7 +62,7 @@ def kind(title: str) -> str:
 def parse_struct(raw: str) -> dict:
     fm, _, sections = split_doc(raw)
     config = {k: _parse_scalar(v) for k, v in fm}
-    out = {"config": config, "topics": [], "exclude": [], "authors": [], "labs": [],
+    out = {"config": config, "topics": [], "exclude": [], "authors": [], "labs": [], "venues": [],
            "significance": [], "learned": ""}
     for title, content in sections:
         k = kind(title)
@@ -88,7 +88,7 @@ def parse_struct(raw: str) -> dict:
                     out["exclude"] += _csv(km.group(1))
         elif k == "watchlist":
             for line in content.splitlines():
-                km = re.match(r"^\s*(authors|labs)\s*:\s*(.*)$", line, re.I)
+                km = re.match(r"^\s*(authors|labs|venues)\s*:\s*(.*)$", line, re.I)
                 if km:
                     out[km.group(1).lower()] += _csv(km.group(2))
         elif k == "significance":
@@ -173,7 +173,8 @@ def render_struct(s: dict, raw: str) -> str:
     made = {
         "interests": interests(),
         "exclude": "keywords: " + ", ".join(s["exclude"]) + "\n\n",
-        "watchlist": "authors: " + ", ".join(s["authors"]) + "\nlabs: " + ", ".join(s["labs"]) + "\n\n",
+        "watchlist": "authors: " + ", ".join(s["authors"]) + "\nlabs: " + ", ".join(s["labs"])
+                     + "\nvenues: " + ", ".join(s.get("venues") or []) + "\n\n",
         "significance": "".join(f"- {x}\n" for x in s["significance"] if x.strip()) + "\n",
     }
     if s.get("learned") is not None:
