@@ -31,13 +31,19 @@ def check() -> dict:
         notes.append(f"Python {platform.python_version()} is too old: install Python 3.10 or newer.")
     if not claude:
         notes.append("The claude command isn't on PATH, so the web page's Desk and scheduled runs can't start Claude.")
+    pdftotext = shutil.which("pdftotext")
+    if not pdftotext:
+        how = {"macOS": "brew install poppler", "Windows": "it comes with Git for Windows, or install poppler",
+               }.get(system, "sudo apt install poppler-utils (or your package manager's poppler package)")
+        notes.append("pdftotext isn't installed. Optional but recommended: new papers often have no arXiv HTML "
+                     f"version for a day or two, and without it Claude only sees their abstract ({how}).")
     if system == "macOS" and any(f"/{d}/" in folder + "/" for d in ("Documents", "Desktop", "Downloads")):
         notes.append("This folder is inside Documents, Desktop or Downloads. macOS blocks background jobs "
                      "from those folders, so a scheduled run would fail. To schedule runs, move the folder "
                      "(for example to ~/daily-paper) or give Python Full Disk Access.")
     return {"os": system, "os_version": platform.release(), "python": platform.python_version(),
             "python_ok": sys.version_info >= MIN_PY, "python_path": sys.executable,
-            "claude": claude, "folder": folder, "profile_exists": PROFILE.exists(),
+            "claude": claude, "pdftotext": pdftotext, "folder": folder, "profile_exists": PROFILE.exists(),
             "semantic_scholar_key": bool(os.environ.get("S2_API_KEY")), "notes": notes}
 
 

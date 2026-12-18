@@ -19,6 +19,7 @@ python scripts/setup.py check
 
 - `python_ok: false`: stop. Tell them to install Python 3.10 or newer (macOS: `brew install python` or python.org; Windows: python.org, ticking "Add python.exe to PATH"; Linux: their package manager), then run `/daily-paper-setup` again.
 - `claude: null`: Claude Code works in this session but isn't on PATH, so the web page's run buttons and schedules can't find it. Say so and continue; it only matters for those two features.
+- `pdftotext: null`: recommend installing it (the note gives the command for their system). It lets Claude read new papers that arXiv hasn't converted to HTML yet; without it those papers are abstract-only. Continue either way.
 - Pass on any `notes` in plain words.
 - `profile_exists: true` and the argument isn't `redo`: read `profile.md` and ask (AskUserQuestion) whether to **start over** (the current file is kept in `data/profile-history/`), **adjust** it (ask what to change, edit just that, then go to step 5), or **leave it** (stop). If it still contains the template's "TEMPLATE:" comment, it was never filled in: treat it as starting over.
 
