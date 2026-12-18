@@ -1,6 +1,8 @@
 """Build an issue one paper at a time (so each paper's cost shows up separately in usage).
 
   python scripts/issue.py new <date>                     start a new issue; prints its KEY
+  python scripts/issue.py new <date> --guide <id>        start an issue built from a friend's guide
+                                                         (always a fresh slot; see share.py)
   python scripts/issue.py add-paper <key> <paper.json>   add or replace one paper entry (validated now)
   python scripts/issue.py set-note <key> <note.txt>      set the editor's note
   python scripts/issue.py show <key>                     list what's in the issue so far
@@ -18,7 +20,7 @@ from __future__ import annotations
 import json
 import sys
 
-from common import (DATA, DATE_RE, ISSUE_JSON, PAPERS, is_published, issue_key, ordinal, read_json,
+from common import (DATA, DATE_RE, ISSUE_JSON, PAPERS, is_published, issue_key, now_iso, ordinal, read_json,
                     split_issue, strip_version, utf8_stdout, write_json)
 
 REQUIRED = ["id", "tldr", "summary", "key_results", "why_you", "why_future"]
@@ -46,7 +48,8 @@ def new_issue(date: str) -> tuple[str, str]:
     key = issue_key(date, n)
     note = ""
     if (ISSUE_JSON / f"{key}.json").exists():
-        if is_published(key):
+        if is_published(key) or read_json(ISSUE_JSON / f"{key}.json", {}).get("imported_at"):
+            # never reuse a shared issue, even an unfinished one: it is its own thing
             n += 1
             key = issue_key(date, n)
             note = f" (the {ordinal(n)} issue today; earlier issues stay as they are)"
@@ -54,6 +57,23 @@ def new_issue(date: str) -> tuple[str, str]:
             note = " (reusing an unfinished issue from an earlier run)"
     write_json(ISSUE_JSON / f"{key}.json", {"date": date, "edition": n, "editors_note": "", "papers": []})
     return key, note
+
+
+def new_shared_issue(date: str, guide_id: str) -> str:
+    """A new, separate issue for a friend's guide. Always the next unused slot for
+    `date`: never reuses an unfinished issue, which may belong to a run in progress."""
+    import share
+    if not DATE_RE.match(date):
+        raise SystemExit("date must be YYYY-MM-DD")
+    g = share.load(guide_id)
+    n = 1
+    while (ISSUE_JSON / f"{issue_key(date, n)}.json").exists():
+        n += 1
+    key = issue_key(date, n)
+    write_json(ISSUE_JSON / f"{key}.json", {
+        "date": date, "edition": n, "editors_note": "", "papers": [], "guide": guide_id,
+        "shared_by": g.get("shared_by", ""), "shared_from_date": g.get("date", ""), "imported_at": now_iso()})
+    return key
 
 
 def validate(p: dict) -> list[str]:
@@ -94,6 +114,11 @@ def main() -> None:
         print(f"removed {n} temp file(s)")
         return
     cmd, key = sys.argv[1], sys.argv[2]
+    if cmd == "new" and "--guide" in sys.argv:
+        key = new_shared_issue(key, sys.argv[sys.argv.index("--guide") + 1])
+        print(f"ISSUE KEY: {key} (a new, separate issue for the shared guide)")
+        print(f"Use {key} for issue.py add-paper / set-note / show and for render.py.")
+        return
     if cmd == "new":
         key, note = new_issue(key)
         print(f"ISSUE KEY: {key}{note}")

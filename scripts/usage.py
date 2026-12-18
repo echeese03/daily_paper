@@ -7,7 +7,7 @@ from the web page). This script reads that log, splits it at the marks, and adds
 up the token usage that Claude Code recorded for every API call, priced with
 scripts/pricing.json (API-equivalent list prices).
 
-  python scripts/usage.py mark start --mode full|respond
+  python scripts/usage.py mark start --mode full|respond|import
   python scripts/usage.py mark <fetch|rank|paper|feedback|editorial|render> [--paper ID] [--item FB_ID]
   python scripts/usage.py report               report on this session's latest run (terminal)
   python scripts/usage.py report --stream FILE report on a saved stream-json log (web runs)
@@ -254,7 +254,8 @@ def build_report(parsed: dict, meta: dict | None = None, from_last_start: bool =
                 continue
             r = parsed["results"].get(b.get("id"), {})
             desc = describe(b)
-            m = RENDER_RE.search(desc)
+            # the whole command, not the 140-character description: a chained render can be long
+            m = RENDER_RE.search(str((b.get("input") or {}).get("command", "")) if b.get("name") == "Bash" else desc)
             if m:
                 issue_date = m.group(1)
             rec = {"phase": current, "tool": b.get("name"), "what": desc,

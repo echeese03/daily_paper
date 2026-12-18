@@ -248,7 +248,10 @@ def links(c: dict) -> dict:
              "html": f"https://arxiv.org/html/{aid}"}
     else:
         l = {"pdf": oa["oa_url"]} if oa.get("oa_url", "").lower().endswith(".pdf") else {}
-    venue_url = oa.get("venue", {}).get("url") or oa.get("doi") or ""
+    doi = oa.get("doi") or ""
+    if "10.48550/arxiv" in doi.lower():  # arXiv's own DOI is not a published version
+        doi = ""
+    venue_url = oa.get("venue", {}).get("url") or doi
     if venue_url:
         l["landing"] = venue_url
     if c.get("hf"):

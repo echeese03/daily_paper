@@ -215,14 +215,17 @@ def load_issue(arg: str) -> tuple[dict, Path]:
     if not issue.get("papers"):
         raise RenderError("issue has no papers")
     cands = {c["id"]: c for c in read_json(CANDIDATES / f"{issue['date']}.json", {}).get("candidates", [])}
+    guide = shared_guide(issue)
     for i, p in enumerate(issue["papers"], 1):
         p["id"] = strip_version(str(p.get("id", "")))
         missing = [k for k in REQUIRED if not p.get(k)]
         if missing:
             raise RenderError(f"paper #{i} ({p['id']}): missing {', '.join(missing)}")
-        c = cands.get(p["id"], {})
-        p.setdefault("title", c.get("title", p["id"]))
-        p.setdefault("authors", c.get("authors", []))
+        c = cands.get(p["id"]) or (shared_candidate(p["id"], guide.get(p["id"], {})) if guide else {})
+        if not p.get("title") or p["title"] == p["id"]:  # the id stands in when nothing better was known
+            p["title"] = c.get("title") or p["id"]
+        if not p.get("authors"):
+            p["authors"] = c.get("authors", [])
         p.setdefault("categories", c.get("categories", []))
         p.setdefault("topics", c.get("matched_topics", []))
         p.setdefault("published", c.get("published", ""))
@@ -249,6 +252,46 @@ def load_issue(arg: str) -> tuple[dict, Path]:
             sig["max_author_hindex"] = c["s2"].get("max_author_hindex")
         p["signals"] = {**sig, **(p.get("signals") or {})}
     return issue, path
+
+
+def shared_guide(issue: dict) -> dict[str, dict]:
+    """For an issue built from a friend's guide: the guide's papers by id."""
+    if not issue.get("guide"):
+        return {}
+    import share
+    try:
+        return {g["id"]: g for g in share.load(issue["guide"])["papers"]}
+    except SystemExit:
+        return {}
+
+
+def shared_candidate(pid: str, g: dict) -> dict:
+    """Title, authors, labs, venue and links for a paper of a shared issue, which isn't in
+    this machine's candidate list: from the guide, then OpenAlex (cached in data/papers/),
+    then the paper's own page."""
+    import fetch
+    c = {"id": pid, "title": g.get("title", ""), "authors": list(g.get("authors") or []), "categories": [],
+         "matched_topics": [], "published": "", "code_urls": [g["code"]] if g.get("code") else []}
+    cache = PAPERS / pid / "openalex.json"
+    oa = read_json(cache, None)
+    if oa is None:
+        try:
+            oa = metadata.lookup(pid) or {}
+        except Exception as e:
+            print(f"note: no OpenAlex metadata for {pid} ({e})", file=sys.stderr)
+            oa = None  # not cached: try again on the next render
+        if oa is not None:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            write_json(cache, oa)
+    if oa:
+        c["openalex"] = oa["signals"]
+        c["title"] = c["title"] or oa.get("title", "")
+        c["authors"] = c["authors"] or oa.get("authors", [])
+        c["published"] = oa.get("published", "")
+    if not c["title"]:
+        c["title"] = read_json(PAPERS / pid / "paper.json", {}).get("title", "")
+    c["links"] = fetch.links(c)
+    return c
 
 
 def resolve_labs(given, known: list[dict]) -> list[dict]:
@@ -292,7 +335,7 @@ def long_label(key: str) -> str:
 
 NAV = [("latest.html", "Latest", "latest"), ("index.html", "All issues", "issues"),
        ("desk.html", "Desk", "desk"), ("profile.html", "Profile", "profile"), ("usage.html", "Usage", "usage")]
-STATIC_ASSETS = ("style.css", "ui.js", "app.js", "desk.js", "profile.js", "usage.js")
+STATIC_ASSETS = ("style.css", "ui.js", "app.js", "desk.js", "profile.js", "usage.js", "share.js")
 APP_PAGES = {  # page -> (title, script)
     "desk": ("Desk", "desk.js"), "profile": ("Profile", "profile.js"), "usage": ("Usage", "usage.js")}
 
@@ -389,6 +432,12 @@ def main_link(p: dict) -> str:
     return "abs" if p["links"].get("abs") else "landing"
 
 
+def paper_link(p: dict) -> str:
+    """Where the title points: the paper itself (PDF), else its best page."""
+    l = p.get("links") or {}
+    return next((l[k] for k in ("pdf", "html", "landing", "abs") if l.get(k)), "")
+
+
 def labs_md(p: dict) -> str:
     labs = [f"[{l['name']}]({l['url']})" if l.get("url") else l["name"] for l in p.get("labs") or []]
     if labs:
@@ -428,7 +477,7 @@ def paper_html(n: int, p: dict, figs: list[dict]) -> str:
     return f"""
 <article class="paper" id="p{n}">
   <div class="kicker"><span class="num">{n}</span>{tags}</div>
-  <h3><a href="{esc(p['links'][main_link(p)])}">{inline(p['title'])}</a></h3>
+  <h3>{f'<a href="{esc(paper_link(p))}" target="_blank" rel="noopener" title="Open the paper">{inline(p["title"])}</a>' if paper_link(p) else inline(p["title"])}</h3>
   <div class="byline">{byline}</div>
   {f'<div class="signals">{"".join(f"<span>{c}</span>" for c in chips)}</div>' if chips else ''}
   <div class="tldr-box">{inline(p['tldr'])}</div>
@@ -445,11 +494,28 @@ def paper_html(n: int, p: dict, figs: list[dict]) -> str:
 </article>"""
 
 
+def shared_note(issue: dict) -> str:
+    """Imported issues: whose selection it is (the commentary was written for this reader)."""
+    if not issue.get("imported_at"):
+        return ""
+    who = esc(issue.get("shared_by") or "a friend")
+    src = issue.get("shared_from_date")
+    when = f" from their {esc(nice_date(src))} issue" if src and DATE_RE.match(src) else ""
+    return (f'<p class="shared-note">Papers picked by <b>{who}</b>{when}. '
+            f'Claude reread each paper and wrote the commentary for you. Ratings and comments here get '
+            f'replies but don\'t change your profile.</p>')
+
+
+TOOLS = ('<span class="tools"><button type="button" class="btn small" data-share>Share</button>'
+         '<button type="button" class="btn small" data-import>Import</button></span>')
+
+
 def issue_html(issue: dict, figs: dict, mailbag: list[dict], dates: list[str]) -> str:
     toc = "".join(f'<li><span><a href="#p{i}">{inline(p["title"])}</a>'
                   f'<span class="tldr">{inline(p["tldr"])}</span></span></li>'
                   for i, p in enumerate(issue["papers"], 1))
-    body = [f'<p class="note">{inline(issue.get("editors_note", ""))}</p>' if issue.get("editors_note") else "",
+    body = [shared_note(issue),
+            f'<p class="note">{inline(issue.get("editors_note", ""))}</p>' if issue.get("editors_note") else "",
             mailbag_html(mailbag),
             f'<h2 class="sec">In this issue</h2><ol class="toc">{toc}</ol>',
             '<h2 class="sec">Papers</h2>',
@@ -457,14 +523,17 @@ def issue_html(issue: dict, figs: dict, mailbag: list[dict], dates: list[str]) -
             '<h2 class="sec">About this issue</h2>',
             fb_widget(None, "Feedback on the issue as a whole: topics you want more or less of, format, depth…")]
     key = issue["key"]
-    return page(f"The Daily Paper · {long_label(key)}", key, nav(key, dates),
-                "\n".join(b for b in body if b), "latest" if key == (dates[-1] if dates else "") else "")
+    return page(f"The Daily Paper · {long_label(key)}", key, nav(key, dates) + TOOLS,
+                "\n".join(b for b in body if b), "latest" if key == (dates[-1] if dates else "") else "",
+                "share.js")
 
 
 # ---------------------------------------------------------------- markdown copy
 
 def issue_md(issue: dict, figs: dict, mailbag: list[dict]) -> str:
     L = [f"# The Daily Paper: {long_label(issue['key'])}", ""]
+    if issue.get("imported_at"):
+        L += [f"*Papers picked by {issue.get('shared_by') or 'a friend'}; commentary written for you.*", ""]
     if issue.get("editors_note"):
         L += [f"> {issue['editors_note']}", ""]
     L += ["*Rate papers below (fill in the number after “Your rating”), or use the web page. "
@@ -483,7 +552,8 @@ def issue_md(issue: dict, figs: dict, mailbag: list[dict]) -> str:
     L.append("")
     for i, p in enumerate(issue["papers"], 1):
         links = " · ".join(f"[{lbl}]({p['links'][k]})" for k, lbl in LINK_LABELS if p["links"].get(k))
-        L += ["---", "", f"## {i}. {p['title']}", "",
+        title = f"[{p['title']}]({paper_link(p)})" if paper_link(p) else p["title"]
+        L += ["---", "", f"## {i}. {title}", "",
               f"*{authors_str(p.get('authors'))}*" + labs_md(p)
               + (f" · {p['venue']['name']}" if (p.get("venue") or {}).get("name") else ""),
               "", links, "", f"**TL;DR:** {p['tldr']}", ""]
@@ -518,6 +588,8 @@ def index_html(dates: list[str]) -> str:
         first = re.split(r"(?<=[.!?])\s", note, maxsplit=1)[0] if note else ""
         titles = "".join(f"<li>{inline(p.get('title', p.get('id')))}</li>" for p in iss.get("papers", []))
         ed = edition_label(d, dates)
+        if iss.get("imported_at"):
+            ed = (ed + " · " if ed else "") + f"shared by {esc(iss.get('shared_by') or 'a friend')}"
         items.append(f'<li><div class="d"><a href="{d}.html">{esc(nice_date(split_issue(d)[0]))}</a>'
                      f'{f" <span class=edition>{ed}</span>" if ed else ""}</div>'
                      f'{f"<p class=n>{inline(first)}</p>" if first else ""}<ul class="t">{titles}</ul></li>')
@@ -526,7 +598,8 @@ def index_html(dates: list[str]) -> str:
     meta = f"<span>{len(dates)} issue{'s' if len(dates) != 1 else ''}</span>"
     if dates:
         meta += f'<nav><a href="{dates[-1]}.html">Latest issue →</a></nav>'
-    return page("The Daily Paper · All issues", "", meta, body, "issues")
+    meta += '<span class="tools"><button type="button" class="btn small" data-import>Import an issue</button></span>'
+    return page("The Daily Paper · All issues", "", meta, body, "issues", "share.js")
 
 
 # ---------------------------------------------------------------- main
@@ -538,11 +611,13 @@ def render_one(key_or_path: str, preview: bool, dates: list[str], quiet=False) -
         issue["published"] = True
         write_json(path, {k: v for k, v in issue.items() if k != "key"})
     figs = {p["id"]: resolve_figures(p, date) for p in issue["papers"]}
-    mailbag = feedback.assign_mailbag(key, assign=not preview)
+    # An imported (shared) issue only ever adds: it never takes replies meant for your own issues.
+    mailbag = feedback.assign_mailbag(key, assign=not preview and not issue.get("imported_at"))
     (SITE / f"{key}.html").write_text(issue_html(issue, figs, mailbag, dates), encoding="utf-8")
     if not quiet:
-        feedback.sync_markdown()  # keep ratings typed into the old copy before overwriting it
         md = issue_md_path(key)
+        if not issue.get("imported_at") or md.exists():  # a brand-new shared issue has no old copy
+            feedback.sync_markdown()  # keep ratings typed into the old copy before overwriting it
         md.parent.mkdir(parents=True, exist_ok=True)
         md.write_text(issue_md(issue, figs, mailbag), encoding="utf-8")
     return issue
@@ -574,21 +649,10 @@ def main() -> None:
     if not args:
         raise SystemExit(__doc__)
     try:
-        target = load_issue(args[0])[0]["key"]
-        dates = sorted(set(published_issues()) | {target}, key=split_issue)
-        issue = render_one(args[0], preview, dates)
+        issue = publish(args[0], preview)
     except RenderError as e:
         raise SystemExit(f"render failed: {e}")
-    for d in dates:  # refresh prev/next links on the other issues; never fails this render
-        if d != issue["key"]:
-            try:
-                render_one(d, True, dates, quiet=True)
-            except RenderError as e:
-                print(f"note: issue {d} was published but its page wasn't refreshed ({e}). "
-                      "That only affects its prev/next links; nothing to do for this run.", file=sys.stderr)
-    (SITE / "index.html").write_text(index_html(dates), encoding="utf-8")
-    install_static()
-    if not preview:
+    if not preview and not issue.get("imported_at"):  # shared issues leave seen/state alone
         seen = read_json(SEEN, {})
         for p in issue["papers"]:
             seen.setdefault(p["id"], issue["date"])
@@ -601,6 +665,25 @@ def main() -> None:
                       "papers": len(issue["papers"]),
                       "figures": sum(len(p.get("figures") or []) for p in issue["papers"]),
                       "url_if_served": f"http://localhost:8787/{d}.html"}, indent=1))
+
+
+def publish(arg: str, preview: bool) -> dict:
+    """Render one issue, then refresh the other issues' prev/next links, the index and
+    the static pages. Raises RenderError if the issue itself can't be rendered."""
+    SITE.mkdir(exist_ok=True)
+    target = load_issue(arg)[0]["key"]
+    dates = sorted(set(published_issues()) | {target}, key=split_issue)
+    issue = render_one(arg, preview, dates)
+    for d in dates:  # refresh prev/next links on the other issues; never fails this render
+        if d != issue["key"]:
+            try:
+                render_one(d, True, dates, quiet=True)
+            except RenderError as e:
+                print(f"note: issue {d} was published but its page wasn't refreshed ({e}). "
+                      "That only affects its prev/next links; nothing to do for this run.", file=sys.stderr)
+    (SITE / "index.html").write_text(index_html(dates), encoding="utf-8")
+    install_static()
+    return issue
 
 
 if __name__ == "__main__":

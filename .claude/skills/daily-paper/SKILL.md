@@ -1,7 +1,7 @@
 ---
 name: daily-paper
-description: Compile "The Daily Paper", a personal digest of significant new research papers (arXiv, plus Hugging Face Daily Papers for ML) ranked against the user's profile.md, with summaries, key results, real figures, and why each paper matters. Also answers the user's ratings, comments and questions left on past issues and learns from them. Use when the user runs /daily-paper, asks for today's papers or the daily paper, or asks Claude to respond to or process their paper feedback.
-argument-hint: "[respond] [--papers N] [--depth skim|medium|deep] [--date YYYY-MM-DD]"
+description: Compile "The Daily Paper", a personal digest of significant new research papers (arXiv, plus Hugging Face Daily Papers for ML) ranked against the user's profile.md, with summaries, key results, real figures, and why each paper matters. Also answers the user's ratings, comments and questions left on past issues and learns from them, and builds an issue from a friend's shared guide (import mode). Use when the user runs /daily-paper, asks for today's papers or the daily paper, or asks Claude to respond to or process their paper feedback.
+argument-hint: "[respond | import <guide file or id>] [--papers N] [--depth skim|medium|deep] [--date YYYY-MM-DD]"
 allowed-tools: Bash(python scripts/*), Bash(python3 scripts/*), Read, Write, Edit, Glob, Grep, WebFetch, WebSearch
 ---
 
@@ -16,6 +16,7 @@ If `profile.md` doesn't exist, or still contains the `<!-- TEMPLATE:` comment, s
 Arguments: `$ARGUMENTS`
 - `respond` (or `feedback`): **respond-only mode**. Do steps 1–2 only and stop. Do not fetch or write an issue.
 - `--papers N`, `--depth skim|medium|deep`, `--date YYYY-MM-DD`: override `profile.md` for this run.
+- `import <guide file or guide id>`: **import mode**. Build a new issue from a friend's shared guide. Follow "Import mode" at the end of this file *instead of* steps 1–4; it reuses parts of steps 5–7.
 - Nothing: the full run, steps 1–7.
 
 **Usage marks.** Each step begins with a `python scripts/usage.py mark …` command. The command does nothing by itself: it only shows up in Claude Code's log of this session, and `usage.py report` splits the log at these marks to show what each step and each paper cost. Run every mark exactly as written, as its own command or chained with `&&` before that step's first command. Never skip one, or the step's cost is counted in the step before it.
@@ -43,6 +44,8 @@ If there are open items, start with `python scripts/usage.py mark feedback`. If 
 - **Questions about a paper**: answer from the paper itself. Read `data/papers/<id>/paper.txt` (run `python scripts/paper.py <id>` if it is missing). Quote or cite the section. If the paper does not say, answer "the paper doesn't report that" and do not guess. Keep it to 2–6 sentences.
 - **Relevance or taste feedback** ("not relevant", "more like this", "too theoretical", a rating): say what you understood and what you will change. Ratings of 4–5 and 1–2 are signal; 3 is mostly neutral. A rating with no text gets an empty `text` (an acknowledgement), unless a pattern across ratings is worth telling the user about.
 - **Feedback about the issue itself** (length, depth, format): apply it to `profile.md` config or to how you write, and say so.
+
+**Shared issues teach nothing.** Items that `pending` marks `SHARED ISSUE` are on an issue built from a friend's guide. Answer their questions and acknowledge their ratings as usual, but never let them change `profile.md` or Learned preferences, and give them no `changes`. `respond` refuses changes on them, and `stats` already leaves them out. The paper selection was the friend's, so the user's reaction to it isn't a signal about their own feed.
 
 **Learning.** Edit `profile.md`:
 - Update the `## Learned preferences` section. Write short, dated, concrete bullets, for example `- 2026-12-15: wants experimental results; skip simulation-only studies unless the sim-to-real gap is the point (from rating 2 on 2612.xxxxx)`. Merge or replace bullets that are out of date, and keep the section under about 25 bullets.
@@ -155,6 +158,36 @@ python scripts/usage.py mark report && python scripts/usage.py report
 It saves `archive/<date>/usage-<time>-full.md` (and `.json`) and prints a one-line total with the split by step. Runs started from the web page get their report from the server instead, and the command says so.
 
 Run `python scripts/issue.py cleanup` to delete the temp files. Finish with a short report: the paths, `http://localhost:<server_port>/<key>.html` (port from `profile.md`, 8787 by default), the titles with one line each, how many feedback items you answered, and the usage line. If the server isn't running, remind the user: `python scripts/serve.py` (needed to rate and comment from the page).
+
+## Import mode: a friend's guide, written for this reader
+
+A guide lists the papers a friend picked for one of their issues, the figures worth showing and the friend's takeaways. You build it as a **new, separate issue** for *this* user. The selection is the friend's; the commentary is yours, written for this user's profile.
+
+**An import only ever adds.** Never run `feedback.py`. Never edit `profile.md`, including Learned preferences. Never touch any issue except the one `issue.py new … --guide` creates for you. Don't answer feedback or carry over replies. `render.py` already leaves the seen list, run state and replies alone for a shared issue.
+
+1. Start and load the guide:
+   ```
+   python scripts/usage.py mark start --mode import
+   python scripts/share.py import-guide <file> [--from NAME]     (only when given a file; prints GUIDE ID)
+   python scripts/share.py show <guide id>
+   ```
+   If either prints `ALREADY BUILT`, stop: tell the user which issue it is and don't build it again.
+2. Read `profile.md` in full, to know who you're writing for: their field, how technical they are, what they care about. There is no fetch or rank step. Include **every** paper in the guide, in the guide's order, even ones far from the profile.
+3. Fetch them and start the issue (the date is today's):
+   ```
+   python scripts/usage.py mark rank
+   python scripts/paper.py <id1> <id2> …
+   python scripts/issue.py new <today> --guide <guide id>
+   ```
+   Use the `ISSUE KEY` it prints. It is always a fresh slot; never use another issue's key.
+4. For each paper, as in steps 5–6: `python scripts/usage.py mark paper --paper <id>`. Read it at the profile's depth, write the entry to `data/tmp/paper-<id>.json` and run `issue.py add-paper <key> …`. The accuracy rules apply in full. The sharer's TL;DR, takeaways and caveats are **hints, not sources**: use a number only if you find it in the paper with the same comparison, and say it in your own words.
+   - **Figures:** use the guide's figure ids when `paper.py` lists them with an image, in the guide's order, and write your own `note` from the caption and text. If a listed id has no image, skip it, or pick a better one by the usual rules.
+   - **`summary` and `tldr`:** pitch them at this reader. For a paper outside their field, define the jargon, give the background a smart non-specialist needs, and prefer one clear analogy over technical detail.
+   - **`why_you`:** if the paper connects to the profile's interests or learned preferences, say how, specifically. If it doesn't, say so plainly ("This is outside your usual interests: …"). Then explain why it's significant in its own field: what problem it attacks, what it changes, and why people there would care. Never invent a connection.
+   - **`why_future`** and **`caveats`:** your own judgment from the paper, as usual.
+   - `labs`, `venue` and links are filled in from the paper as usual. Leave `scores` out: you didn't rank these.
+5. Editor's note (`python scripts/usage.py mark editorial`, then `issue.py set-note`): 2–3 sentences. Say these are papers the sharer picked (by name, if the guide gives one), what ties them together, and which one this reader should read first and why.
+6. Render and report as in step 7: `python scripts/usage.py mark render && python scripts/render.py <key>`, then the usage report and `python scripts/issue.py cleanup`. Finish with the issue's URL, the titles with one line each, and which papers you flagged as outside the user's interests.
 
 ## When something goes wrong
 

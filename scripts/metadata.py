@@ -248,3 +248,20 @@ def lab_link(name: str, known: list[dict]) -> dict:
 
 def work(wid: str) -> dict:
     return openalex(f"works/{wid}", {"select": WORK_FIELDS})
+
+
+def lookup(pid: str) -> dict | None:
+    """One paper's metadata by arXiv or OpenAlex id: {title, authors, published, signals}
+    (signals as in openalex_signals, with lab homepages). None if OpenAlex doesn't have it."""
+    if re.match(r"^\d{4}\.\d{4,5}$", pid):
+        res = openalex("works", {"filter": f"doi:10.48550/arxiv.{pid}", "select": WORK_FIELDS})["results"]
+        w = res[0] if res else None
+    else:
+        w = work(pid)
+    if not w:
+        return None
+    c = {"id": pid, "openalex": openalex_signals(w)}
+    attach_institutions([c])
+    return {"title": re.sub(r"\s+", " ", w.get("title") or "").strip(), "published": w.get("publication_date") or "",
+            "authors": [(a.get("author") or {}).get("display_name", "") for a in w.get("authorships") or []],
+            "signals": c["openalex"]}

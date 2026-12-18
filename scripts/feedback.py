@@ -7,6 +7,10 @@ copies, or chat, plus Claude's responses.
 An item is OPEN until it has a response. Every open item gets a response (empty
 text is fine for a plain rating that only needs acknowledging).
 
+Feedback on a shared issue (one built from a friend's guide, see share.py) is answered
+like any other, but it never teaches: `stats` leaves it out, `pending` marks it, and
+`respond` refuses profile changes recorded against it.
+
 CLI:
   python scripts/feedback.py pending [--json]   sync Markdown ratings, list open items
   python scripts/feedback.py respond FILE.json  record replies: [{"feedback_id", "text", "changes": [...]}]
@@ -65,9 +69,11 @@ def load_all() -> list[dict]:
     for r in read_jsonl(RESPONSES):
         resp[r["feedback_id"]] = r
     items = read_jsonl(FEEDBACK)
+    shared: dict[str, bool] = {}
     for it in items:
         it["response"] = resp.get(it["id"])
         it["status"] = "answered" if it["response"] else "open"
+        it["shared"] = shared.setdefault(it["issue"], is_shared(it["issue"]))
     return items
 
 
@@ -117,11 +123,15 @@ def sync_markdown() -> int:
 # ---------------------------------------------------------------- responses
 
 def respond(rows: list[dict]) -> int:
-    known = {i["id"] for i in read_jsonl(FEEDBACK)}
+    items = {i["id"]: i for i in read_jsonl(FEEDBACK)}
     out = []
     for r in rows:
-        if r.get("feedback_id") not in known:
+        if r.get("feedback_id") not in items:
             raise SystemExit(f"unknown feedback_id: {r.get('feedback_id')}")
+        it = items[r["feedback_id"]]
+        if [c for c in r.get("changes", []) if c] and is_shared(it["issue"]):
+            raise SystemExit(f"{it['id']} is on shared issue {it['issue']}: feedback there can't change the "
+                             "profile. Undo any profile edit made for it, drop its \"changes\" and run again.")
         out.append({"feedback_id": r["feedback_id"], "ts": now_iso(),
                     "text": (r.get("text") or "").strip(),
                     "changes": [c for c in r.get("changes", []) if c],
@@ -153,6 +163,11 @@ def assign_mailbag(issue: str, assign: bool = True) -> list[dict]:
 
 # ---------------------------------------------------------------- context for Claude
 
+def is_shared(issue: str) -> bool:
+    """Built from a friend's guide: its ratings and comments must not shape the profile."""
+    return bool(read_json(ISSUE_JSON / f"{issue}.json", {}).get("imported_at"))
+
+
 def issue_papers(issue: str) -> dict[str, dict]:
     data = read_json(ISSUE_JSON / f"{issue}.json", {})
     return {p["id"]: p for p in data.get("papers", [])}
@@ -175,6 +190,9 @@ def print_pending(as_json: bool) -> None:
         p = papers.get(it["paper_id"] or "", {})
         where = f"paper {it['paper_id']}: {p.get('title', '?')}" if it["paper_id"] else "the issue as a whole"
         print(f"- {it['id']}  [{it['issue']}, {it['source']}] on {where}")
+        if it["shared"]:
+            print("    SHARED ISSUE (built from a friend's guide): reply to it, but don't learn from it."
+                  " No profile or Learned preferences changes.")
         if it.get("rating") is not None:
             print(f"    rating: {it['rating']}/5")
         if it.get("text"):
@@ -188,7 +206,8 @@ def print_pending(as_json: bool) -> None:
 
 
 def print_stats() -> None:
-    items = load_all()
+    all_items = load_all()
+    items = [i for i in all_items if not i["shared"]]  # shared issues never shape the profile
     ratings = latest_ratings(items)
     by_tag: dict[str, list[int]] = defaultdict(list)
     by_topic: dict[str, list[int]] = defaultdict(list)
@@ -202,7 +221,8 @@ def print_stats() -> None:
         print(f"{name}:")
         for k, v in sorted(d.items(), key=lambda kv: -sum(kv[1]) / len(kv[1])):
             print(f"  {sum(v) / len(v):.2f}  (n={len(v)})  {k}")
-    print(f"{len(ratings)} rated papers, {sum(1 for i in items if i.get('text'))} written notes\n")
+    print(f"{len(ratings)} rated papers, {sum(1 for i in items if i.get('text'))} written notes"
+          f" (feedback on {len({i['issue'] for i in all_items if i['shared']})} shared issue(s) left out)\n")
     show("By topic", by_topic)
     show("By tag", by_tag)
 

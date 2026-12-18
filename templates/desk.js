@@ -64,6 +64,10 @@
     } catch (e) { replyMsg(e.message, "err"); setBusy(false); }
   }
 
+  function modeLabel(mode) {
+    return { full: "Daily issue", respond: "Feedback replies", import: "Shared issue" }[mode] || mode;
+  }
+
   async function retry() {
     if (!shown) return;
     const body = { mode: shown.mode, model: shown.model || "", effort: shown.effort || "" };
@@ -71,6 +75,8 @@
       const p = /--papers (\d+)/.exec(shown.prompt || ""), d = /--depth (\w+)/.exec(shown.prompt || "");
       if (p) body.papers = Number(p[1]);
       if (d) body.depth = d[1];
+      const g = /^\/daily-paper import (\S+)/.exec(shown.prompt || "");  // same saved guide
+      if (g) body.guide = g[1];
     }
     if (!confirm("Start a fresh run with the same settings? (Claude won't see what happened in this one.)")) return;
     setBusy(true);
@@ -119,7 +125,7 @@
     }
     if (stick) log.scrollTop = log.scrollHeight;
     shown = r;
-    $("cur-title").textContent = (r.reply_to ? "Reply · " : "") + (r.mode === "full" ? "Daily issue" : "Feedback replies");
+    $("cur-title").textContent = (r.reply_to ? "Reply · " : "") + modeLabel(r.mode);
     $("cur-status").textContent = r.status; $("cur-status").className = "pill " + r.status;
     $("cur-phase").textContent = r.status === "running" ? `Phase: ${r.phase || "starting"}` : "";
     $("cur-meta").textContent = `${r.prompt} · ${modelName(r.model)}${r.effort ? " · effort " + r.effort : ""} · started ${when(r.started)}`;
@@ -171,7 +177,7 @@
     for (const r of runs) {
       const t = r.ended ? (new Date(r.ended) - new Date(r.started)) / 1000 : null;
       tb.append(el("tr", { class: "click" + (r.id === watching ? " sel" : ""), onclick: () => watch(r.id) },
-        el("td", {}, when(r.started)), el("td", {}, (r.reply_to ? "↳ Reply · " : "") + (r.mode === "full" ? "Daily issue" : "Feedback replies")),
+        el("td", {}, when(r.started)), el("td", {}, (r.reply_to ? "↳ Reply · " : "") + modeLabel(r.mode)),
         el("td", {}, modelName(r.model) + (r.effort ? ` · ${r.effort}` : "")),
         el("td", {}, el("span", { class: "pill " + r.status }, r.status)),
         el("td", { class: "n" }, dur(t)), el("td", { class: "n" }, usd(r.cost))));

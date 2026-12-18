@@ -34,7 +34,8 @@ STRIP_ENV = ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION"
              "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_PID", "CLAUDE_EFFORT", "AI_AGENT"]
 MAX_EVENTS = 400
 SLOW_SECONDS = 90
-RUN_ID_RE = re.compile(r"^\d{8}-\d{6}-(full|respond)$")
+RUN_ID_RE = re.compile(r"^\d{8}-\d{6}-(full|respond|import)$")
+GUIDE_ID_RE = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{6}$")  # share.py saved-guide ids
 
 
 def fmt_secs(s: float) -> str:
@@ -89,11 +90,15 @@ class RunManager:
             prompt = message
         else:
             mode = opts.get("mode")
-            if mode not in ("full", "respond"):
-                raise ValueError("mode must be full or respond")
+            if mode not in ("full", "respond", "import"):
+                raise ValueError("mode must be full, respond or import")
             model = opts.get("model") or ""
             effort = opts.get("effort") or ""
             prompt = "/daily-paper respond"
+            if mode == "import":  # build a new issue from a friend's saved guide (share.py)
+                if not GUIDE_ID_RE.match(str(opts.get("guide") or "")):
+                    raise ValueError("import needs a saved guide id")
+                prompt = f"/daily-paper import {opts['guide']}"
             if mode == "full":
                 prompt = "/daily-paper"
                 if opts.get("papers"):
@@ -301,7 +306,7 @@ class RunManager:
             if err:
                 parts.append("Its last error output: " + err.strip().splitlines()[-1][:300])
             return "failed", " ".join(parts)
-        if meta["mode"] == "full" and not meta.get("issue_date"):
+        if meta["mode"] in ("full", "import") and not meta.get("issue_date"):
             return "incomplete", ("Claude finished without publishing an issue (render.py never ran). "
                                   "Its last message is below; reply to tell it how to carry on.")
         return "done", None

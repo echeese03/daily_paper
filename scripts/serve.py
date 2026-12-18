@@ -24,6 +24,10 @@ API
   POST /api/runs/<id>/stop
   GET  /api/usage                         all usage reports (terminal and web)
   GET  /api/usage/<date>/<file>.json      one report
+  GET  /api/issues/<key>/guide.md         a guide to rebuild the issue for a friend (?download=1 for a file)
+  POST /api/import                        {"text": <a friend's guide>, "shared_by"?, "model"?, "effort"?}
+                                          saves it and starts a run that builds it as a new issue;
+                                          {"issue"} instead if it was built before
 """
 from __future__ import annotations
 
@@ -39,11 +43,14 @@ import feedback
 import profile_store as prof
 import render
 import runs as runsmod
+import share
 import usage
 from common import ARCHIVE, ISSUE_RE, PROFILE, load_profile, utf8_stdout, SITE
 
 MAX_BODY = 256 * 1024
-RUN_ID_RE = re.compile(r"^\d{8}-\d{6}-(full|respond)$")
+MAX_IMPORT = 1024 * 1024
+GUIDE_RE = re.compile(r"^/api/issues/([^/]+)/guide\.md$")
+RUN_ID_RE = re.compile(r"^\d{8}-\d{6}-(full|respond|import)$")
 USAGE_RE = re.compile(r"^/api/usage/(\d{4}-\d{2}-\d{2})/(usage-\d{6}-[\w-]+\.json)$")
 RUNS: runsmod.RunManager | None = None
 
@@ -77,7 +84,17 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _body(self):
+    def _text(self, code: int, body: str, ctype: str, filename: str = "") -> None:
+        data = body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", f"{ctype}; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        if filename:
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _body(self, limit: int = MAX_BODY):
         origin = self.headers.get("Origin")
         if origin and urllib.parse.urlsplit(origin).netloc != self.headers.get("Host"):
             self._json(403, {"error": "cross-origin request refused"})
@@ -86,7 +103,7 @@ class Handler(SimpleHTTPRequestHandler):
             self._json(415, {"error": "send application/json"})
             return None
         n = int(self.headers.get("Content-Length") or 0)
-        if n <= 0 or n > MAX_BODY:
+        if n <= 0 or n > limit:
             self._json(413, {"error": "body too large or empty"})
             return None
         try:
@@ -151,6 +168,17 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(200, r) if r else self._json(404, {"error": "no such run"})
         if path == "/api/usage":
             return self._json(200, {"reports": usage.list_reports()})
+        m = GUIDE_RE.match(path)
+        if m:
+            key = m.group(1)
+            if not ISSUE_RE.match(key) or not (render.ISSUE_JSON / f"{key}.json").exists():
+                return self._json(404, {"error": "no such issue"})
+            try:
+                body = share.guide(key)
+            except render.RenderError as e:
+                return self._json(409, {"error": str(e)})
+            name = f"daily-paper-guide-{key}.md" if q.get("download") else ""
+            return self._text(200, body, "text/markdown", name)
         m = USAGE_RE.match(path)
         if m:
             f = ARCHIVE / m.group(1) / m.group(2)
@@ -162,6 +190,24 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path).path
+        if path == "/api/import":
+            data = self._body(MAX_IMPORT)
+            if data is None:
+                return
+            try:
+                saved = share.save(str(data.get("text") or ""), str(data.get("shared_by") or ""))
+            except share.ShareError as e:
+                return self._json(400, {"error": str(e)})
+            if saved["issue"]:  # built before: just open it
+                return self._json(200, {**saved, "url": f"{saved['issue']}.html"})
+            try:
+                run = RUNS.start({"mode": "import", "guide": saved["id"],
+                                  "model": data.get("model") or "", "effort": data.get("effort") or ""})
+            except ValueError as e:
+                return self._json(400, {"error": str(e)})
+            except RuntimeError as e:  # a run is already going; the guide stays saved
+                return self._json(409, {"error": f"{e}. Try again when it finishes.", **saved})
+            return self._json(201, {**saved, "run": run, "url": "desk.html"})
         if path == "/api/feedback":
             data = self._body()
             if data is None:
