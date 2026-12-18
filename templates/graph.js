@@ -23,8 +23,9 @@
   // Featured papers mostly score 7-9, so the 5 relevance steps are spent where the scores are.
   const REL_STEPS = ["≤4", "5–6", "7", "8", "9–10"];
   const relStep = (r) => r == null ? 0 : r <= 4 ? 1 : r <= 6 ? 2 : r === 7 ? 3 : r === 8 ? 4 : 5;
-  // Radius grows linearly with significance, so a one-point difference is visible.
-  const sigR = (s) => Math.max(4, 2.4 * s);
+  // Radius grows with the square of significance: picked papers mostly score 6-9, and this
+  // makes each point visible (6 -> 15px, 7 -> 20, 8 -> 24, 9 -> 30, 10 -> 36).
+  const sigR = (s) => 4 + 0.32 * s * s;
   const radius = (n) => n.significance == null ? 9 : sigR(n.significance);
   const short = (s, k = 34) => s.length > k ? s.slice(0, k - 1).trimEnd() + "…" : s;
   const nice = (d) => new Date(d + "T12:00:00").toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
@@ -46,8 +47,9 @@
   const view = { k: 1, tx: 0, ty: 0 };
   let W = 0, H = 0, world, gEdges, gNodes, userMoved = false;
   function size() {
-    W = svg.clientWidth || 700; H = Math.max(440, Math.min(680, Math.round(W * 0.72)));
+    W = svg.clientWidth || 700; H = Math.max(440, Math.min(Math.round(W * 0.72), Math.round(innerHeight * 0.72)));
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.style.height = H + "px";
+    const bg = svg.querySelector(".bg"); if (bg) { bg.setAttribute("width", W); bg.setAttribute("height", H); }
   }
   function applyView() {
     world.setAttribute("transform", `translate(${view.tx.toFixed(1)},${view.ty.toFixed(1)}) scale(${view.k.toFixed(4)})`);
@@ -230,14 +232,15 @@
     for (const n of sim.nodes) n.g?.classList.toggle("faded", a !== null && !(a && n.areas.includes(a)) && !keep.has(n.id));
     document.querySelectorAll("#g-topics button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.area === a)));
   }
-  const hint = () => el("p", { class: "muted small", text: "Hover a paper for details, click it to pin them here." });
   function pin(n) {
     state.pinned = state.pinned === n ? null : n;
     focus(state.pinned);
-    if (!state.pinned) { panel.replaceChildren(hint()); return; }
+    panel.hidden = !state.pinned;
+    if (!state.pinned) { panel.replaceChildren(); return; }
     const neighbours = shownEdges.filter((e) => e.s === n || e.t === n).sort((a, b) => b.w - a.w)
       .map((e) => ({ m: e.s === n ? e.t : e.s, e }));
     panel.replaceChildren(...[
+      el("button", { type: "button", class: "gclose", "aria-label": "Close", title: "Close", text: "×", onclick: () => pin(n) }),
       el("h3", { text: n.title }),
       el("div", { class: "gactions" },
         el("a", { class: "btn small primary", href: n.anchor, text: "Go to issue" }),
@@ -287,10 +290,9 @@
         title: a ? (topics.length ? `Your interests here: ${topics.join("; ")}` : "No profile interest of yours is in this area") : "Similar papers that share no research area",
         onclick: () => { state.area = state.area === a ? null : a; applyFilter(); } }, swatch(a), a || "Similar wording");
     }));
-    const sizes = [3, 6, 10].map((s) => el("span", { class: "gkey" }, svgIcon(sigR(s), "dot rel-3"), `${s}`));
     const ramp = [1, 2, 3, 4, 5].map((i) => el("span", { class: "gkey" }, svgIcon(7, `dot rel-${i}`), REL_STEPS[i - 1]));
     document.getElementById("g-scale").replaceChildren(...[
-      el("span", { class: "gkeys" }, el("span", { class: "l", text: "Size = significance" }), ...sizes),
+      el("span", { class: "gkeys" }, el("span", { class: "l", text: "Size" }), el("span", { class: "small", text: "larger = more significant" })),
       el("span", { class: "gkeys" }, el("span", { class: "l", text: "Fill = relevance to you" }), ...ramp),
       el("span", { class: "gkeys" }, svgIcon(7, "dot rel-3", true), el("span", { class: "small", text: "from the latest issue" })),
       data.nodes.some((n) => n.shared) ? el("span", { class: "gkeys" }, svgIcon(7, "dot rel-0 unscored"), el("span", { class: "small", text: "not scored (friend's issue)" })) : null,
@@ -324,12 +326,12 @@
     const table = b.dataset.view === "table";
     document.getElementById("g-table-view").hidden = !table;
     document.getElementById("g-graph-view").hidden = table;
-    document.getElementById("g-scale").hidden = table;
     document.querySelectorAll("[data-view]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
     if (!table) draw();
   }));
 
   // ---- controls
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && state.pinned) pin(state.pinned); });
   const onRange = (which) => {
     let f = +fromI.value, t = +toI.value;
     if (f > t) { if (which === "from") t = f; else f = t; fromI.value = f; toI.value = t; }

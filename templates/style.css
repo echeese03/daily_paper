@@ -233,7 +233,7 @@ textarea.share-text { width: 100%; min-height: 13rem; font: .78rem/1.45 var(--mo
 .import-form .status { margin: 0; font-size: .88rem; color: var(--muted); }
 
 /* graph */
-body[data-page="graph"] .wrap { max-width: 74rem; }
+@media (min-width: 861px) { body[data-page="graph"] .wrap { max-width: max(46rem, 80vw); } }
 .graph-page {
   --topic-1: #257de0; --topic-2: #f47230; --topic-3: #00b894; --topic-4: #f2a600;
   --topic-5: #ee7fac; --topic-6: #008a17; --topic-7: #6a4ce2; --topic-8: #ec4647;
@@ -259,9 +259,8 @@ body[data-page="graph"] .wrap { max-width: 74rem; }
 .gchip { display: inline-flex; align-items: center; gap: .4rem; font: 500 .78rem var(--sans); padding: .2rem .55rem; border-radius: 999px; border: 1px solid var(--rule); background: var(--surface); color: var(--ink); cursor: pointer; }
 .gchip:hover { border-color: var(--accent); }
 .sw { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; flex: none; }
-.gmain { display: grid; grid-template-columns: minmax(0, 1fr) 17rem; gap: 1rem; align-items: start; }
-@media (max-width: 860px) { .gmain { grid-template-columns: 1fr; } }
 .gcanvas { position: relative; background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; overflow: hidden; }
+.gstage { position: relative; }
 #g-svg { display: block; width: 100%; touch-action: none; user-select: none; cursor: grab; }
 #g-svg.panning { cursor: grabbing; }
 #g-svg .bg { fill: transparent; }
@@ -271,7 +270,15 @@ body[data-page="graph"] .wrap { max-width: 74rem; }
 .gzoom button:hover { color: var(--accent); }
 .gactions { display: flex; flex-wrap: wrap; gap: .4rem; margin: .5rem 0 .7rem; }
 .gactions .btn { text-decoration: none; }
-.gpanel { background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; padding: .9rem 1rem; font-size: .88rem; }
+/* the pinned paper: overlaid on the graph, scrolls inside itself instead of overflowing */
+.gpanel { position: absolute; top: .6rem; right: .6rem; width: min(22rem, calc(100% - 1.2rem)); max-height: calc(100% - 1.2rem); overflow-y: auto; overscroll-behavior: contain;
+  background: color-mix(in srgb, var(--surface) 80%, transparent); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  border: 1px solid var(--rule); border-radius: 10px; padding: .9rem 1rem; font-size: .88rem; box-shadow: 0 6px 20px rgba(0,0,0,.18); }
+.gclose { position: sticky; top: 0; float: right; margin: -.4rem -.5rem 0 .4rem; width: 1.8rem; height: 1.8rem; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: 400 1.3rem/1 var(--sans); cursor: pointer; }
+.gclose:hover { color: var(--accent); background: var(--chip); }
+@media (max-width: 860px) {  /* phones: the panel sits under the graph instead of over it */
+  .gpanel { position: static; width: auto; max-height: none; overflow: visible; background: var(--surface); backdrop-filter: none; box-shadow: none; border-width: 1px 0 0; border-radius: 0; }
+}
 .gpanel h3 { font: 700 1.02rem/1.3 var(--serif); margin: 0 0 .3rem; }
 .gpanel h3 a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: .18em; }
 .gpanel h3 a:hover { color: var(--accent); }
@@ -282,7 +289,7 @@ body[data-page="graph"] .wrap { max-width: 74rem; }
 .gtopic { display: inline-flex; align-items: center; gap: .4rem; color: var(--muted); }
 ul.gnear { margin: .25rem 0 0; padding-left: 1.1rem; }
 ul.gnear li { margin-bottom: .2rem; }
-.gscale { display: flex; flex-wrap: wrap; gap: .5rem 1.6rem; align-items: center; margin: .7rem 0 0; }
+.gscale { display: flex; flex-wrap: wrap; gap: .5rem 1.6rem; align-items: center; padding: .55rem .9rem; border-top: 1px solid var(--rule); background: var(--surface); }
 .gkeys { display: inline-flex; align-items: center; gap: .4rem; font-size: .8rem; }
 .gkey { display: inline-flex; align-items: center; gap: .2rem; font-size: .76rem; color: var(--muted); }
 .gicon { overflow: visible; }
