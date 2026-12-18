@@ -160,13 +160,23 @@ def fetch_venues(names: list[str], start, end, limit: int = 600) -> list[dict]:
     if not venues:
         return []
     ids = [v["id"] for v in venues.values()]
-    out, cursor = [], "*"
+    out, page = [], 1
     flt = (f"primary_location.source.id:{'|'.join(ids)},from_publication_date:{start},"
            f"to_publication_date:{end},has_abstract:true,primary_topic.domain.id:{PHYSICAL_SCIENCES}")
-    while cursor and len(out) < limit:
-        j = openalex("works", {"filter": flt, "per-page": 200, "cursor": cursor, "select": WORK_FIELDS})
+    # Numbered pages, not cursor=: OpenAlex refuses cursor paging past page 1 without an
+    # API key (HTTP 401), while page=N works keyless for the first 10,000 results.
+    while len(out) < limit:
+        try:
+            j = openalex("works", {"filter": flt, "per-page": 200, "page": page, "select": WORK_FIELDS})
+        except Exception as ex:
+            if not out:
+                raise
+            log(f"OpenAlex venues: stopped at page {page} ({ex}); keeping the {len(out)} papers already fetched")
+            break
         out += [work_to_candidate(w) for w in j["results"] if w.get("title")]
-        cursor = j["meta"].get("next_cursor") if j["results"] else None
+        if len(j["results"]) < 200 or page * 200 >= j["meta"].get("count", 0):
+            break
+        page += 1
     log(f"OpenAlex venues: {len(out)} papers from {len(venues)} venues")
     return out
 

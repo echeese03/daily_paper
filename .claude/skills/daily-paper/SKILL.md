@@ -47,7 +47,7 @@ If there are open items, start with `python scripts/usage.py mark feedback`. If 
 
 **Shared issues teach nothing.** Items that `pending` marks `SHARED ISSUE` are on an issue built from a friend's guide. Answer their questions and acknowledge their ratings as usual, but never let them change `profile.md` or Learned preferences, and give them no `changes`. `respond` refuses changes on them, and `stats` already leaves them out. The paper selection was the friend's, so the user's reaction to it isn't a signal about their own feed.
 
-**Learning.** Edit `profile.md`:
+**Learning.** Edit `profile.md` with the Edit tool (not a Python one-liner or heredoc: those aren't pre-approved and get denied):
 - Update the `## Learned preferences` section. Write short, dated, concrete bullets, for example `- 2026-12-15: wants experimental results; skip simulation-only studies unless the sim-to-real gap is the point (from rating 2 on 2612.xxxxx)`. Merge or replace bullets that are out of date, and keep the section under about 25 bullets.
 - Change the user-authored sections (topic weights, keywords, exclude list, config) **only** when the user explicitly asked for it ("stop showing me theory papers", "6 is too many"). Say in the response exactly what you changed.
 - `python scripts/feedback.py stats` shows average ratings by topic and tag. Use it to see patterns across several ratings.
@@ -97,9 +97,9 @@ For each paper this prints an outline: sections with the line numbers they start
 
 For arXiv papers the outline also prints the paper's own **authors/affiliations** block: use it for `labs`.
 
-If a paper has no HTML version, use WebFetch on `https://arxiv.org/abs/<id>` (and the PDF if it is reachable) and mark it with no figures.
+If arXiv has no HTML version yet, `paper.py` extracts the text from the PDF instead (when `pdftotext` is installed) and says so: read it the same way, with no figures, and check numbers carefully because tables can come out garbled. If it prints **NO FULL TEXT**, replace the paper with the next-best candidate unless it is clearly the most important paper of the day; if you keep it, write it from the printed abstract and say in `caveats` that only the abstract was available. Never WebFetch an arXiv PDF: they are often over WebFetch's 10 MB limit.
 
-A paper that isn't on arXiv (`W…` id) gets no text file. `paper.py` prints its venue, its labs, its abstract and either an open-access link (read it with WebFetch, as for a PDF-only paper) or "not open access". For a paper that isn't open access, write the entry from the abstract alone, keep the depth modest, and say in `caveats` that only the abstract was available. Such papers have no figures.
+A paper that isn't on arXiv (`W…` id) gets no text file. `paper.py` prints its venue, its labs, its abstract and either an open-access link (read it with WebFetch; if that fails, treat the paper as abstract-only) or "not open access". For a paper that isn't open access, write the entry from the abstract alone, keep the depth modest, and say in `caveats` that only the abstract was available. Such papers have no figures.
 
 Start the issue with `python scripts/issue.py new <date>` (the date `fetch.py` printed). It prints **`ISSUE KEY: …`**: the date for the day's first issue, or `<date>-2`, `<date>-3` … when there is already an issue today. Earlier issues are never overwritten, so there is nothing to ask the user. Use that key, written `<key>` below, everywhere from here on. Then, **for each pick in the order it should appear**, do all of this before moving to the next paper:
 1. `python scripts/usage.py mark paper --paper <id>`
@@ -191,7 +191,7 @@ A guide lists the papers a friend picked for one of their issues, the figures wo
 
 ## When something goes wrong
 
-Run commands exactly as written. Don't redirect output to a file (`> data/tmp/x.log`) or pipe one script into another: only plain `python scripts/...` commands are pre-approved, so those get the command denied.
+Run commands exactly as written. Don't redirect output to a file (`> data/tmp/x.log`), pipe one script into another, or run inline Python (`python - <<EOF`, `python -c`): only plain `python scripts/...` commands are pre-approved, so those get the command denied. Edit files with the Edit and Write tools.
 
 Runs often happen unattended (on a schedule or from the web page), so nobody can answer a question mid-run. Don't stop to ask for confirmation: make the sensible choice and mention it in the final report. If a step really can't be completed (a script keeps failing, a network source is down, a tool is blocked), stop and end with a short message that says:
 1. which step failed;

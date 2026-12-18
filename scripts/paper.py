@@ -15,13 +15,17 @@ shown to the reader are always the paper's own words.
 """
 from __future__ import annotations
 
+import html as html_lib
+import json
 import re
+import shutil
+import subprocess
 import sys
 import urllib.error
 import urllib.parse
 from html.parser import HTMLParser
 
-from common import (PAPERS, http_get, strip_version, utf8_stdout, write_json, ARXIV_ID_RE,
+from common import (CANDIDATES, PAPERS, http_get, strip_version, utf8_stdout, write_json, ARXIV_ID_RE,
                     OPENALEX_ID_RE)
 
 BLOCK = {"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "figcaption",
@@ -206,15 +210,68 @@ def fetch_paper(aid: str) -> dict:
             url, body = http_get(url, timeout=90)
         except urllib.error.HTTPError as e:
             if e.code == 404:
-                rec = {"id": aid, "html_available": False, "html_url": None, "title": "",
-                       "abstract": "", "sections": [], "figures": []}
-                write_json(d / "paper.json", rec)
-                return rec
+                return pdf_only(aid, d)
             raise
         html = body.decode("utf-8", "replace")
         src.write_text(html, encoding="utf-8")
         (d / "source.url").write_text(url, encoding="utf-8")
     rec = {"id": aid, "html_available": True, "html_url": url, **extract(html, url)}
+    write_json(d / "paper.json", rec)
+    return rec
+
+
+def candidate_info(aid: str) -> dict:
+    """Title and abstract from the newest candidate list that has this paper ({} if none)."""
+    for f in sorted(CANDIDATES.glob("*.json"), reverse=True)[:10]:
+        try:
+            for c in json.loads(f.read_text(encoding="utf-8")).get("candidates", []):
+                if c.get("id") == aid:
+                    return c
+        except (OSError, ValueError):
+            continue
+    try:  # not in a recent list (e.g. a friend's guide): ask the arXiv API
+        _, body = http_get(f"https://export.arxiv.org/api/query?id_list={aid}", timeout=60, retries=3,
+                           rate_limit_wait=20)
+        xml = body.decode("utf-8", "replace")
+        entry = xml[xml.find("<entry>"):]
+        get = lambda tag: re.sub(r"\s+", " ", html_lib.unescape(
+            (re.search(rf"<{tag}>(.*?)</{tag}>", entry, re.S) or [None, ""])[1])).strip()
+        return {"title": get("title"), "abstract": get("summary")} if "<entry>" in xml else {}
+    except Exception as ex:
+        print(f"note: no arXiv metadata for {aid} ({ex})", file=sys.stderr)
+        return {}
+
+
+def pdf_text(aid: str, d) -> str:
+    """The paper's text from its arXiv PDF via pdftotext (poppler), or "" if that isn't
+    installed or fails. The PDF is deleted afterwards; the text is kept in paper.json."""
+    exe = shutil.which("pdftotext")
+    if not exe:
+        return ""
+    pdf = d / "source.pdf"
+    try:
+        _, body = http_get(f"https://arxiv.org/pdf/{aid}", timeout=180)
+        pdf.write_bytes(body)
+        out = subprocess.run([exe, "-enc", "UTF-8", "-nopgbrk", str(pdf), "-"], capture_output=True, timeout=180)
+        text = out.stdout.decode("utf-8", "replace") if out.returncode == 0 else ""
+    except Exception as ex:  # a failed PDF only means "abstract only", never a failed run
+        print(f"note: couldn't extract text from the PDF of {aid} ({ex})", file=sys.stderr)
+        text = ""
+    finally:
+        pdf.unlink(missing_ok=True)
+    text = re.sub(r"[ \t]+\n", "\n", text.replace("\r\n", "\n").replace("\r", "\n"))
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def pdf_only(aid: str, d) -> dict:
+    """A paper with no arXiv HTML yet: text from the PDF when pdftotext is available, else
+    just the abstract from the candidate list. Never any figures."""
+    c = candidate_info(aid)
+    text = pdf_text(aid, d)
+    rec = {"id": aid, "html_available": False, "html_url": None, "pdf_text": bool(text),
+           "title": c.get("title", ""), "abstract": c.get("abstract", ""), "figures": [],
+           "sections": [{"id": "pdf", "title": "Full text extracted from the PDF (no section split; "
+                                               "tables and equations may be garbled)", "text": text}] if text else []}
     write_json(d / "paper.json", rec)
     return rec
 
@@ -276,13 +333,22 @@ def main() -> None:
                       f"publisher page {rec['landing_url']}. No figures available.")
             print(f"   abstract: {rec['abstract']}\n")
             continue
-        if not rec["html_available"]:
-            print(f"== {rec['id']}: no arXiv HTML version (PDF-only). No figures available; "
-                  f"read https://arxiv.org/abs/{rec['id']} or the PDF instead.\n")
+        if not rec["html_available"] and not rec["sections"]:
+            why = ("pdftotext isn't installed (Debian/Ubuntu: sudo apt install poppler-utils; "
+                   "macOS: brew install poppler)" if not shutil.which("pdftotext") else "its PDF text couldn't be extracted")
+            print(f"== {rec['id']}: {rec['title'] or '(title unknown)'}\n"
+                  f"   NO FULL TEXT: arXiv has no HTML version yet and {why}. Only the abstract is available.\n"
+                  f"   Prefer replacing this paper with the next-best candidate. If you keep it, write it from the\n"
+                  f"   abstract alone and say so in caveats. Don't WebFetch the PDF: arXiv PDFs are often over\n"
+                  f"   WebFetch's 10 MB limit. No figures available.\n"
+                  f"   abstract: {rec['abstract'] or '(not in the candidate list: WebFetch https://arxiv.org/abs/' + rec['id'] + ')'}\n")
             continue
         starts = write_txt(rec)
         total = sum(len(s["text"]) for s in rec["sections"])
         print(f"== {rec['id']}: {rec['title']}")
+        if not rec["html_available"]:
+            print("   no arXiv HTML version yet: text extracted from the PDF. No figures available; "
+                  "check numbers carefully, tables may be garbled.")
         print(f"   text: {PAPERS / rec['id'] / 'paper.txt'}  ({total:,} chars)")
         if rec.get("authors_block"):
             ab = rec["authors_block"]
