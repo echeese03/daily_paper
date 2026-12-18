@@ -1,0 +1,32 @@
+<div id="graph-app" class="viz graph-page">
+<p class="small muted" style="margin-top:0">Every paper featured in your issues. Lines join papers with similar content, and their colour is the research interest the two share. Click a topic to pick out its thread, or a paper to read about it.</p>
+
+<div class="gcontrols">
+  <div class="grange" aria-label="Date range">
+    <label class="l" for="g-from">Issues from</label>
+    <input type="range" id="g-from" aria-label="Earliest issue shown">
+    <label class="l" for="g-to">to</label>
+    <input type="range" id="g-to" aria-label="Latest issue shown">
+    <span id="g-range-label" class="v"></span>
+  </div>
+  <div class="gview" role="group" aria-label="View">
+    <button type="button" class="btn small" data-view="graph" aria-pressed="true">Graph</button>
+    <button type="button" class="btn small" data-view="table" aria-pressed="false">Table</button>
+  </div>
+</div>
+<div class="glegend" id="g-topics" aria-label="Topics (click to pick out one)"></div>
+
+<div class="gmain" id="g-graph-view">
+  <div class="gcanvas"><svg id="g-svg" role="img" aria-label="Graph of featured papers"></svg></div>
+  <aside class="gpanel" id="g-panel"><p class="muted small">Hover a paper for details, click it to pin them here.</p></aside>
+</div>
+<div class="gscale" id="g-scale"></div>
+
+<div id="g-table-view" hidden>
+  <div class="scroll"><table class="t" id="g-table"><thead><tr>
+    <th data-sort="title">Paper</th><th data-sort="date">Issue</th><th class="n" data-sort="relevance">Relevance</th>
+    <th class="n" data-sort="significance">Significance</th><th data-sort="topic">Main topic</th>
+  </tr></thead><tbody></tbody></table></div>
+</div>
+<div class="tip" id="g-tip" hidden></div>
+</div>

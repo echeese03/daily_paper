@@ -334,10 +334,12 @@ def long_label(key: str) -> str:
 
 
 NAV = [("latest.html", "Latest", "latest"), ("index.html", "All issues", "issues"),
-       ("desk.html", "Desk", "desk"), ("profile.html", "Profile", "profile"), ("usage.html", "Usage", "usage")]
-STATIC_ASSETS = ("style.css", "ui.js", "app.js", "desk.js", "profile.js", "usage.js", "share.js")
+       ("graph.html", "Graph", "graph"), ("desk.html", "Desk", "desk"), ("profile.html", "Profile", "profile"),
+       ("usage.html", "Usage", "usage")]
+STATIC_ASSETS = ("style.css", "ui.js", "app.js", "desk.js", "profile.js", "usage.js", "share.js", "graph.js")
 APP_PAGES = {  # page -> (title, script)
-    "desk": ("Desk", "desk.js"), "profile": ("Profile", "profile.js"), "usage": ("Usage", "usage.js")}
+    "graph": ("Graph", "graph.js"), "desk": ("Desk", "desk.js"), "profile": ("Profile", "profile.js"),
+    "usage": ("Usage", "usage.js")}
 
 
 KATEX = '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">\n<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>\n<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"\n  onload="renderMathInElement(document.body,{delimiters:[{left:\'$$\',right:\'$$\',display:true},{left:\'$\',right:\'$\',display:false}],ignoredTags:[\'textarea\',\'script\',\'style\',\'code\'],throwOnError:false})"></script>'
@@ -360,6 +362,19 @@ def page(title: str, issue_date: str, meta: str, body: str, active: str = "", sc
                         katex="" if active in APP_PAGES else KATEX)
 
 
+def graph_data() -> str:
+    """The Graph page's data, embedded so the page also works opened as a file. A failure
+    here only leaves the graph empty; it never stops a publish."""
+    try:
+        import graph
+        data = graph.build(sys.modules[__name__])
+    except Exception as e:
+        print(f"note: the Graph page wasn't updated ({e}).", file=sys.stderr)
+        data = {"nodes": [], "edges": [], "topics": [], "error": str(e)}
+    blob = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+    return f'\n<script type="application/json" id="graph-data">{blob}</script>'
+
+
 def install_static() -> None:
     """Copy assets and write the app pages (Desk, Profile, Usage) and latest.html."""
     (SITE / "assets").mkdir(parents=True, exist_ok=True)
@@ -367,6 +382,8 @@ def install_static() -> None:
         shutil.copyfile(TEMPLATES / name, SITE / "assets" / name)
     for key, (title, script) in APP_PAGES.items():
         body = (TEMPLATES / f"{key}.body.html").read_text(encoding="utf-8")
+        if key == "graph":
+            body += graph_data()
         (SITE / f"{key}.html").write_text(
             page(f"The Daily Paper · {title}", "", f"<span>{title}</span>", body, key, script), encoding="utf-8")
     dates = published_issues()
