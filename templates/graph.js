@@ -144,6 +144,7 @@
       if (n.issue === data.latest_issue) g.append(svgEl("circle", { class: "new-ring", r: r + 4 }));
       g.append(svgEl("circle", { class: `dot rel-${relStep(n.relevance)}${n.shared ? " unscored" : ""}`, r }));
       g.append(Object.assign(svgEl("text", { class: "label", x: r + 5, y: 4 }), { textContent: short(n.title) }));
+      g.append(Object.assign(svgEl("text", { class: "stars", x: -(r + 4), y: 4, "text-anchor": "end" }), { textContent: n.rating ? `⭐ ${n.rating}` : "" }));
       gNodes.append(g); n.g = g;
       g.addEventListener("pointerenter", (ev) => { if (!dragging) { focus(n); showTip(ev, nodeTip(n)); } });
       g.addEventListener("pointermove", moveTip);
@@ -248,7 +249,8 @@
       el("p", { class: "small muted" }, `${nice(n.date)} issue`, n.labs.length ? ` · ${n.labs.join(", ")}` : "",
         n.shared ? ` · shared by ${n.shared_by || "a friend"}` : ""),
       el("p", { class: "gscores" }, n.shared ? el("span", { text: "Not scored (from a friend's issue)" }) :
-        [el("span", { text: `Relevance ${n.relevance}/10` }), el("span", { text: `Significance ${n.significance}/10` })]),
+        [el("span", { text: `Relevance ${n.relevance}/10` }), el("span", { text: `Significance ${n.significance}/10` })],
+        n.rating ? el("span", { class: "rated", text: `⭐ ${n.rating}/5 your rating` }) : null),
       el("p", { class: "small", text: n.tldr }),
       n.areas.length ? el("p", { class: "gtopics small" }, n.areas.map((a) => el("span", { class: "gtopic" }, swatch(a), a))) : null,
       neighbours.length ? el("div", { class: "small" }, el("b", { text: "Most similar" }),
@@ -263,6 +265,7 @@
   const nodeTip = (n) => [el("b", { text: n.title }),
     el("div", { text: `${nice(n.date)} issue${n.issue === data.latest_issue ? " (latest)" : ""}` }),
     el("div", { text: n.shared ? "Not scored (from a friend's issue)" : `Relevance ${n.relevance}/10 · significance ${n.significance}/10` }),
+    n.rating ? el("div", { text: `⭐ ${n.rating}/5 your rating` }) : null,
     n.areas[0] ? el("div", { class: "muted", text: n.areas.join(" · ") }) : null];
   const edgeTip = (e) => [el("b", { text: e.area || "Similar wording, no shared area" }),
     el("div", { text: `${short(e.s.title, 40)} ↔ ${short(e.t.title, 40)}` }),
@@ -296,6 +299,7 @@
       el("span", { class: "gkeys" }, el("span", { class: "l", text: "Fill = relevance to you" }), ...ramp),
       el("span", { class: "gkeys" }, svgIcon(7, "dot rel-3", true), el("span", { class: "small", text: "from the latest issue" })),
       data.nodes.some((n) => n.shared) ? el("span", { class: "gkeys" }, svgIcon(7, "dot rel-0 unscored"), el("span", { class: "small", text: "not scored (friend's issue)" })) : null,
+      el("span", { class: "gkeys gstar-key", "data-star-key": "", hidden: !data.nodes.some((n) => n.rating) }, el("span", { text: "⭐ 4" }), el("span", { class: "small", text: "your rating (1–5)" })),
     ].filter(Boolean));
   }
   function svgIcon(r, cls, ring) {
@@ -341,6 +345,23 @@
   toI.addEventListener("input", () => onRange("to"));
   let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => { size(); if (!userMoved) fit(); }, 200); });
 
+  // Ratings change between renders: with the server running, fetch the current ones.
+  async function refreshRatings() {
+    if (DP.offline) return;
+    let r;
+    try { r = (await DP.api("/api/ratings")).ratings || {}; } catch { return; }
+    for (const n of data.nodes) {
+      n.rating = r[n.id] ?? null;
+      const t = n.g?.querySelector(".stars");
+      if (t) t.textContent = n.rating ? `⭐ ${n.rating}` : "";
+    }
+    const key = document.querySelector("[data-star-key]");
+    if (key) key.hidden = !data.nodes.some((n) => n.rating);
+    if (state.pinned) { const p = state.pinned; state.pinned = null; pin(p); }
+  }
+
   legends();
   draw();
+  refreshRatings();
+  addEventListener("focus", refreshRatings);
 })();

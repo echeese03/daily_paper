@@ -312,6 +312,9 @@ ul.gnear li { margin-bottom: .2rem; }
 .edge.faded, .node.faded { opacity: .12; }
 #g-svg.focusing .edge:not(.on), #g-svg.focusing .node:not(.on) { opacity: .2; }
 #g-svg.focusing .edge.on line.vis { stroke-width: 3.5; }
+.node .stars { font: 700 calc(12px / var(--k, 1)) var(--sans); fill: var(--star); paint-order: stroke; stroke: var(--surface); stroke-width: calc(4px / var(--k, 1)); stroke-linejoin: round; pointer-events: none; }
+.gscores .rated { color: var(--star); border-color: var(--star); }
+@media (max-width: 860px) { .node .stars, .gstar-key { display: none !important; } }  /* stars on the graph: desktop only */
 #g-table th[data-sort] { cursor: pointer; }
 #g-table th[aria-sort="ascending"]::after { content: " ▲"; } #g-table th[aria-sort="descending"]::after { content: " ▼"; }
 #g-table .sw { margin-right: .2rem; }

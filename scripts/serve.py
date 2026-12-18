@@ -11,6 +11,7 @@ API
   GET  /api/status                        open comment count + the active run
   GET  /api/feedback?issue=D              feedback for one issue, with replies
   GET  /api/feedback/open                 every item still waiting for a reply
+GET  /api/ratings                       each paper's latest rating {paper_id: 1-5} (Graph page stars)
   POST /api/feedback                      {"issue", "paper_id"|null, "rating"?, "text"?}
   GET  /api/profile                       raw text, parsed fields, warnings, version
   PUT  /api/profile                       {"raw", "version"}          (raw editor)
@@ -130,6 +131,8 @@ class Handler(SimpleHTTPRequestHandler):
             if not ISSUE_RE.match(issue):
                 return self._json(400, {"error": "issue=<YYYY-MM-DD[-N]> required"})
             return self._json(200, {"items": [public(i) for i in feedback.for_issue(issue)]})
+        if path == "/api/ratings":
+            return self._json(200, {"ratings": feedback.paper_ratings()})
         if path == "/api/feedback/open":
             out, cache = [], {}
             for it in feedback.load_all():

@@ -89,6 +89,15 @@ def latest_ratings(items: list[dict]) -> dict[tuple[str, str], int]:
     return out
 
 
+def paper_ratings() -> dict[str, int]:
+    """Each paper's most recent rating (1-5), whichever issue it was rated in."""
+    out = {}
+    for it in sorted(read_jsonl(FEEDBACK), key=lambda x: x.get("ts", "")):
+        if it.get("rating") is not None and it.get("paper_id"):
+            out[it["paper_id"]] = it["rating"]
+    return out
+
+
 # ---------------------------------------------------------------- Markdown ratings
 
 def sync_markdown() -> int:

@@ -140,6 +140,8 @@ def build(render=None) -> dict:
         area_weight[topic_area[t["name"]]] += WEIGHTS.get(t.get("weight"), 2)
     order = [a for a, _ in AREAS] + ["Other"]
     area_rank = lambda a: (area_weight[a], -order.index(a))
+    import feedback
+    ratings = feedback.paper_ratings()
     nodes, texts, seen = [], [], set()
     keys = published_issues()
     for key in keys:
@@ -167,7 +169,7 @@ def build(render=None) -> dict:
                 "areas": sorted(areas, key=area_rank, reverse=True),
                 "labs": [l["name"] for l in p.get("labs") or []], "tldr": p.get("tldr", ""),
                 "tags": p.get("tags") or [], "shared": shared,
-                "shared_by": issue.get("shared_by", "") if shared else ""})
+                "shared_by": issue.get("shared_by", "") if shared else "", "rating": ratings.get(p["id"])})
             texts.append(tokens(text) + [f"topic#{t}" for t in mine for _ in range(TOPIC_BOOST)])
     vecs = tfidf(texts)
     pairs = {}
